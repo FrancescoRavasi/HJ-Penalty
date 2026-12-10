@@ -1,0 +1,7 @@
+/* HJ Penalty v0.4.6 — aggiornamenti PWA */
+.pwa-update-settings h3{margin:0;color:var(--yellow);font-size:13px;letter-spacing:.5px}
+.pwa-detail{display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:12px;color:var(--muted)}
+.pwa-detail>:last-child{text-align:right;color:var(--text);overflow-wrap:anywhere}
+#updateDetail{margin:0;font-size:12px;line-height:1.5;color:var(--muted);overflow-wrap:anywhere}
+#updateDetail.pwa-error{color:#f87171}
+#checkUpdates{border-color:var(--yellow);color:var(--yellow)}

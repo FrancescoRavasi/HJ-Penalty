@@ -1,0 +1,3 @@
+import {mkdir,copyFile,readdir,access} from 'node:fs/promises'
+import {join} from 'node:path'
+const dest='public/ocr';await mkdir(dest+'/core',{recursive:true});await mkdir(dest+'/lang',{recursive:true});await copyFile('node_modules/tesseract.js/dist/worker.min.js',dest+'/worker.min.js');for(const name of await readdir('node_modules/tesseract.js-core'))if(/\.wasm(?:\.js)?$/.test(name))await copyFile(join('node_modules/tesseract.js-core',name),join(dest,'core',name));await copyFile('node_modules/@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz',dest+'/lang/eng.traineddata.gz');await access(dest+'/lang/eng.traineddata.gz');console.log('Risorse OCR locali pronte')
