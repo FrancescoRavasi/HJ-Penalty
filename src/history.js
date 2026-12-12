@@ -15,3 +15,16 @@ export const save=(item,limit,replace)=>tx('readwrite',s=>{if(replace)s.delete(r
 export const trim=limit=>tx('readwrite',s=>{const r=s.getAll();r.onsuccess=()=>r.result.sort((a,b)=>b.date-a.date).slice(limit).forEach(x=>s.delete(x.id))})
 export const mark=(id,channel)=>tx('readwrite',s=>{const r=s.get(id);r.onsuccess=()=>{if(r.result)s.put({...r.result,lastShare:Date.now(),channel})}})
 export function csv(items){const cell=v=>'"'+String(v??'').replace(/^[\s]*[=+\-@\t\r]/,m=>"'"+m).replaceAll('"','""')+'"';return '\ufeff'+[['ID','Data','Formato','Codice','Messaggio','Immagine','Ultima richiesta','Canale','Versione struttura','Stazione','Numero penalità','Tempo penalità (s)'],...items.map(x=>[x.id,new Date(x.date).toISOString(),x.format,x.text,x.message,x.image?x.id+'.jpg':'',x.lastShare?new Date(x.lastShare).toISOString():'',x.channel,x.schemaVersion,hasPenalty(x)?x.station:'',hasPenalty(x)?x.penaltyCount:'',hasPenalty(x)?x.penaltySeconds:''])].map(r=>r.map(cell).join(';')).join('\r\n')}
+
+// Do not evict the original (or any other record) when saving a recovered acquisition.
+export async function saveRecovered(item,limit){
+  const d=await db
+  return new Promise((resolve,reject)=>{
+    const t=d.transaction('items','readwrite'), store=t.objectStore('items')
+    let full=false
+    t.oncomplete=()=>resolve()
+    t.onabort=t.onerror=()=>reject(full?new Error('Storico pieno: aumenta il limite o libera spazio.'):t.error||new Error('Salvataggio non riuscito'))
+    const r=store.count()
+    r.onsuccess=()=>{if(r.result>=limit){full=true;t.abort()}else store.add(item)}
+  })
+}

@@ -218,6 +218,8 @@ let currentImage=null,currentId=null,currentFormat='MANUALE',imageURL=null, acqu
 let penaltyCount = loadSettings().penaltyCount
 let penaltySeconds = PENALTY_SECONDS.initial
 let savedMessage = null
+let recovered = null
+let saving = false
 let draftReady = false
 let draftSequence = 0
 let pendingDraft = Promise.resolve(true)
@@ -228,7 +230,7 @@ function persistCurrent() {
     schemaVersion: 1, text: rawText.value, image: currentImage,
     format: currentFormat, formatLabel: codeFormat.textContent,
     station: loadSettings().station, penaltyCount, penaltySeconds,
-    currentId, savedMessage
+    currentId, savedMessage, recovered, recoveredImageUnchanged: !!recovered && currentImage === recovered.image
   } : null
   if (lastDraft !== undefined && (draft === null && lastDraft === null || draft && lastDraft && Object.keys(draft).every(key => draft[key] === lastDraft[key]))) return
   lastDraft = draft
@@ -283,7 +285,7 @@ document.getElementById('confirmCode').onclick = () => {
   const text = editInput.value.trim()
   if (!text) { editInput.focus(); return }
   if (text !== rawText.value) {
-    acquisitionToken++; currentId = null; savedMessage = null
+    acquisitionToken++; if (!recovered) { currentId = null; savedMessage = null }
     currentFormat = 'MANUALE'
     rawText.value = text
     codeFormat.textContent = ''
@@ -318,7 +320,7 @@ btnScan.addEventListener('click', async () => {
       closeScanner()
       if (!text.trim()) { status.textContent = 'Codice vuoto: acquisizione precedente conservata.'; return }
 
-      const token=++acquisitionToken;currentId=null;savedMessage=null;currentFormat=format
+      const token=++acquisitionToken;currentId=null;savedMessage=null;recovered=null;currentFormat=format
       rawText.value = text
 
       codeFormat.textContent =
@@ -474,7 +476,7 @@ btnCopy.addEventListener('click', async () => {
 
 btnClear.addEventListener('click', () => {
 
-  acquisitionToken++;currentId=null;savedMessage=null;currentFormat='MANUALE'
+  acquisitionToken++;currentId=null;savedMessage=null;recovered=null;currentFormat='MANUALE'
   rawText.value = ''
   codeFormat.textContent = ''
   setImage(null)
@@ -651,26 +653,50 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)endTest()})
 if(import.meta.hot)import.meta.hot.dispose(endTest)
 
 // Storico e allegati
-function refreshAttachment(){const mode=document.getElementById('shareMode'),has=!!currentImage,text=!!getMessage();for(const o of mode.options)o.disabled=o.value!=='text'&&!has;if(!has)mode.value='text';for(const id of ['viewPhoto','downloadPhoto','removePhoto'])document.getElementById(id).disabled=!has;document.getElementById('saveManual').disabled=!text||currentFormat!=='MANUALE'||!!currentId;document.getElementById('saveManual').hidden=document.getElementById('saveManual').disabled;const can=text&&(mode.value!=='both'||has);btnWhatsApp.disabled=btnTelegram.disabled=btnShare.disabled=!can}
+function refreshAttachment(){const mode=document.getElementById('shareMode'),has=!!currentImage,text=!!getMessage();for(const o of mode.options)o.disabled=o.value!=='text'&&!has;if(!has)mode.value='text';for(const id of ['viewPhoto','downloadPhoto','removePhoto'])document.getElementById(id).disabled=!has;document.getElementById('saveManual').disabled=!text||saving||(recovered ? !recoveredChanged() : currentFormat!=='MANUALE'||!!currentId);document.getElementById('saveManual').hidden=document.getElementById('saveManual').disabled;document.getElementById('saveManual').textContent=recovered?'SALVA NUOVA ACQUISIZIONE':'CONFERMA ACQUISIZIONE MANUALE';const can=text&&(mode.value!=='both'||has);btnWhatsApp.disabled=btnTelegram.disabled=btnShare.disabled=!can}
 function setImage(blob){currentImage=blob;if(imageURL)URL.revokeObjectURL(imageURL);imageURL=blob?URL.createObjectURL(blob):null;const img=document.getElementById('imagePreview');img.hidden=!blob;if(blob)img.src=imageURL;else img.removeAttribute('src');document.getElementById('shareMode').value='text';updatePreview()}
 $('shareMode').onchange=refreshAttachment
 $('addPhoto').onclick=()=>$('photoInput').click()
-$('photoInput').onchange=async()=>{const f=$('photoInput').files[0];$('photoInput').value='';if(!f)return;const token=acquisitionToken;try{const b=await photo(f);if(token!==acquisitionToken)return;setImage(b);if(currentId){const items=await history.list(),item=items.find(x=>x.id===currentId);if(item)await history.save({...item,image:b},loadSettings().historyLimit)}}catch(e){status.textContent=e.message}}
+$('photoInput').onchange=async()=>{const f=$('photoInput').files[0];$('photoInput').value='';if(!f)return;const token=acquisitionToken;try{const b=await photo(f);if(token!==acquisitionToken)return;setImage(b);if(currentId&&!recovered){const items=await history.list(),item=items.find(x=>x.id===currentId);if(item)await history.save({...item,image:b},loadSettings().historyLimit)}}catch(e){status.textContent=e.message}}
 $('removePhoto').onclick=()=>setImage(null)
 $('downloadPhoto').onclick=()=>{if(currentImage)download(currentImage,'codice.jpg')}
 function viewPhoto(blob){const url=URL.createObjectURL(blob);$('largePhoto').src=url;const d=$('photoDialog');d.addEventListener('close',()=>{URL.revokeObjectURL(url);$('largePhoto').removeAttribute('src')},{once:true});d.showModal()}
 $('viewPhoto').onclick=()=>viewPhoto(currentImage)
 $('closePhoto').onclick=()=>$('photoDialog').close()
 function duplicate(item){const d=$('duplicateDialog');$('duplicateText').textContent=item.text+' · '+new Date(item.date).toLocaleString('it-IT');return new Promise(resolve=>{d.returnValue='skip';d.addEventListener('close',()=>resolve(d.returnValue),{once:true});d.querySelectorAll('button').forEach(b=>b.onclick=()=>d.close(b.value));d.showModal()})}
-let saving=false
-async function storeCurrent(token=acquisitionToken){if(saving||!getMessage())return;saving=true;$('saveManual').disabled=true;const station=loadSettings().station;const item={id:crypto.randomUUID(),date:Date.now(),text:rawText.value,format:currentFormat,message:buildPenaltyMessage(rawText.value,station,penaltyCount,penaltySeconds),image:currentImage,schemaVersion:history.RECORD_VERSION,station,penaltyCount,penaltySeconds};try{const previous=(await history.list()).find(x=>x.text===item.text);const choice=previous?await duplicate(previous):'new';if(choice==='skip'){status.textContent='Acquisizione non salvata.';return}await history.save(item,loadSettings().historyLimit,choice==='replace'?previous.id:null);if(token===acquisitionToken){currentId=item.id;savedMessage=item.message;persistCurrent();status.textContent='Acquisizione salvata nello storico.'}}catch(e){status.textContent='Errore salvataggio: '+e.message}finally{saving=false;refreshAttachment()}}
+async function storeCurrent(token=acquisitionToken){if(recovered)return saveRecovered(token);if(saving||!getMessage())return;saving=true;$('saveManual').disabled=true;const station=loadSettings().station;const item={id:crypto.randomUUID(),date:Date.now(),text:rawText.value,format:currentFormat,message:buildPenaltyMessage(rawText.value,station,penaltyCount,penaltySeconds),image:currentImage,schemaVersion:history.RECORD_VERSION,station,penaltyCount,penaltySeconds};try{const previous=(await history.list()).find(x=>x.text===item.text);const choice=previous?await duplicate(previous):'new';if(choice==='skip'){status.textContent='Acquisizione non salvata.';return}await history.save(item,loadSettings().historyLimit,choice==='replace'?previous.id:null);if(token===acquisitionToken){currentId=item.id;savedMessage=item.message;persistCurrent();status.textContent='Acquisizione salvata nello storico.'}}catch(e){status.textContent='Errore salvataggio: '+e.message}finally{saving=false;refreshAttachment()}}
 $('saveManual').onclick=()=>storeCurrent()
-function requestShare(message,blob,mode,channel,id,notice){const data={};if(mode!=='image')data.text=message;if(mode!=='text'&&blob)data.files=[new File([blob],'codice.jpg',{type:'image/jpeg'})];try{if(data.files&&(!navigator.share||!navigator.canShare?.(data))){notice('Allegati non supportati: scarica il JPEG e copia il testo.');return}if(mode==='text'&&channel!=='Nativa'){window.open((channel==='WhatsApp'?'https://wa.me/?text=':'https://t.me/share/url?url=&text=')+encodeURIComponent(message),'_blank','noopener,noreferrer')}else{if(!navigator.share){notice('Condivisione nativa non supportata.');return}navigator.share(data).then(()=>notice('Condivisione richiesta.')).catch(e=>{if(e.name!=='AbortError')notice('Errore condivisione: '+e.message)})}if(id)history.mark(id,data.files?'Menu nativo (destinazione non verificabile)':channel).catch(e=>notice('Richiesta non registrata: '+e.message));notice(data.files?'Scegli WhatsApp o Telegram nel menu di sistema.':'Condivisione richiesta.')}catch(e){notice(e.message)}}
-function shareCurrent(channel){const message=getMessage();if(!message)return;requestShare(message,currentImage,$('shareMode').value,channel,message===savedMessage?currentId:null,t=>status.textContent=t)}
+function requestShare(message,blob,mode,channel,id,notice){const data={};if(mode!=='image')data.text=message;if(mode!=='text'&&blob)data.files=[new File([blob],'codice.jpg',{type:'image/jpeg'})];try{if(data.files&&(!navigator.share||!navigator.canShare?.(data))){notice('Allegati non supportati: scarica il JPEG e copia il testo.');return}if(mode==='text'&&channel!=='Nativa'){window.open((channel==='WhatsApp'?'https://wa.me/?text=':'https://t.me/share/url?url=&text=')+encodeURIComponent(message),'_blank','noopener,noreferrer')}else{if(!navigator.share){notice('Condivisione nativa non supportata.');return}navigator.share(data).then(()=>notice('Condivisione richiesta.')).catch(e=>{if(e.name!=='AbortError')notice('Errore condivisione: '+e.message)})}if(id)history.mark(id,data.files?'Menu nativo (destinazione non verificabile)':channel).catch(e=>notice('Richiesta non registrata: '+e.message));notice(data.files?'Scegli WhatsApp o Telegram nel menu di sistema.':'Condivisione richiesta.');return true}catch(e){notice(e.message)}}
+function shareCurrent(channel){const message=getMessage();if(!message||saving)return;const changed=recovered&&recoveredChanged();const requested=requestShare(message,currentImage,$('shareMode').value,channel,changed?null:message===savedMessage?currentId:null,t=>status.textContent=t);if(changed&&requested)void saveRecovered(acquisitionToken,channel)}
+function recoveredChanged(){return !!recovered && (rawText.value!==recovered.text || loadSettings().station!==recovered.station || penaltyCount!==recovered.penaltyCount || penaltySeconds!==recovered.penaltySeconds || currentImage!==recovered.image)}
+async function saveRecovered(token,channel){
+  if(saving||!getMessage()||!recoveredChanged())return
+  saving=true;refreshAttachment()
+  const item={id:crypto.randomUUID(),date:Date.now(),text:rawText.value,format:currentFormat,message:getMessage(),image:currentImage,schemaVersion:history.RECORD_VERSION,station:loadSettings().station,penaltyCount,penaltySeconds,parentId:recovered.id}
+  if(channel){item.lastShare=Date.now();item.channel=channel}
+  try{
+    await history.saveRecovered(item,loadSettings().historyLimit)
+    if(token===acquisitionToken&&recovered){currentId=item.id;savedMessage=item.message;recovered=baseline(item);persistCurrent();status.textContent='Nuova acquisizione salvata. Originale conservata.'}
+  }catch(e){status.textContent='Errore salvataggio nuova acquisizione: '+e.message}
+  finally{saving=false;refreshAttachment()}
+}
+function baseline(item){return {id:item.id,text:item.text,station:item.station,penaltyCount:item.penaltyCount,penaltySeconds:item.penaltySeconds,image:item.image??null}}
+function loadHistorical(item){
+  if(saving)return
+  if(typeof item.text!=='string'||!item.text.trim()){histNotice('Codice storico non valido.');return}
+  if((rawText.value||currentImage)&&!confirm('Sostituire l’acquisizione corrente con quella dello storico?'))return
+  try{
+    const structured=history.hasPenalty(item)
+    if(structured){saveSettings({penaltyCount:item.penaltyCount});penaltyCount=item.penaltyCount;penaltySeconds=item.penaltySeconds}
+    acquisitionToken++;currentId=item.id;savedMessage=item.message;currentFormat=item.format||'MANUALE';rawText.value=item.text;codeFormat.textContent=currentFormat==='MANUALE'?'':currentFormat
+    recovered=baseline({...item,station:structured?item.station:loadSettings().station,penaltyCount,penaltySeconds})
+    renderCount();renderSeconds();setImage(recovered.image);updatePreview();$('historyBack').click();status.textContent='Acquisizione recuperata dallo storico.'
+  }catch(e){histNotice(e.message)}
+}
 const histNotice=t=>$('historyStatus').textContent=t
 function button(label,fn){const b=document.createElement('button');b.textContent=label;b.onclick=fn;return b}
 let historyURLs=[]
-async function renderHistory(){try{const items=await history.list();historyURLs.forEach(URL.revokeObjectURL);historyURLs=[];const root=$('historyList');root.replaceChildren();$('historyStats').textContent=`${items.length}/${loadSettings().historyLimit} acquisizioni · ${((items.reduce((n,x)=>n+(x.image?.size||0)+new Blob([JSON.stringify({...x,image:null})]).size,0))/1000000).toFixed(2)} MB (stima dati)`;for(const x of items){const card=document.createElement('section');card.className='settings-panel history-card';const title=document.createElement('strong');title.textContent=x.text;const meta=document.createElement('small');meta.textContent=x.format+' · '+new Date(x.date).toLocaleString('it-IT')+(x.lastShare?' · Ultima richiesta: '+new Date(x.lastShare).toLocaleString('it-IT'):'');card.append(title,meta);const details=document.createElement('div');details.className='history-penalty-details';const parameters=document.createElement('small');parameters.textContent=history.hasPenalty(x)?`Stazione: ${x.station} · Numero: ${x.penaltyCount} · Tempo: ${x.penaltySeconds} s`:'Parametri separati non disponibili (acquisizione precedente)';const saved=document.createElement('div');saved.className='history-saved-message';saved.textContent=x.message??'';details.append(parameters,saved);card.append(details);if(x.image){const img=document.createElement('img');const url=URL.createObjectURL(x.image);historyURLs.push(url);img.src=url;img.alt='Codice acquisito';img.onclick=()=>viewPhoto(x.image);card.append(img)}const mode=document.createElement('select');for(const [v,t] of [['text','Solo testo'],['both','Testo e immagine'],['image','Solo immagine']])if(v==='text'||x.image)mode.add(new Option(t,v));mode.value=x.image?'both':'text';card.append(mode);const actions=document.createElement('div');actions.className='history-actions';for(const channel of ['WhatsApp','Telegram','Nativa'])actions.append(button(channel,()=>requestShare(x.message,x.image,mode.value,channel,x.id,histNotice)));actions.append(button('Copia',()=>navigator.clipboard.writeText(x.message).then(()=>histNotice('Copiato.')).catch(e=>histNotice(e.message))));if(x.image)actions.append(button('JPEG',()=>download(x.image,x.id+'.jpg')));actions.append(button('Elimina',async()=>{if(confirm('Eliminare questa acquisizione?')){try{await history.remove(x.id);if(currentId===x.id){currentId=null;savedMessage=null;persistCurrent();refreshAttachment()}await renderHistory()}catch(e){histNotice(e.message)}}}));card.append(actions);root.append(card)}}catch(e){histNotice(e.message)}}
+async function renderHistory(){try{const items=await history.list();historyURLs.forEach(URL.revokeObjectURL);historyURLs=[];const root=$('historyList');root.replaceChildren();$('historyStats').textContent=`${items.length}/${loadSettings().historyLimit} acquisizioni · ${((items.reduce((n,x)=>n+(x.image?.size||0)+new Blob([JSON.stringify({...x,image:null})]).size,0))/1000000).toFixed(2)} MB (stima dati)`;for(const x of items){const card=document.createElement('section');card.className='settings-panel history-card';const title=document.createElement('strong');title.textContent=x.text;const meta=document.createElement('small');meta.textContent=x.format+' · '+new Date(x.date).toLocaleString('it-IT')+(x.lastShare?' · Ultima richiesta: '+new Date(x.lastShare).toLocaleString('it-IT'):'');card.append(title,meta);const details=document.createElement('div');details.className='history-penalty-details';const parameters=document.createElement('small');parameters.textContent=history.hasPenalty(x)?`Stazione: ${x.station} · Numero: ${x.penaltyCount} · Tempo: ${x.penaltySeconds} s`:'Parametri separati non disponibili (acquisizione precedente)';const saved=document.createElement('div');saved.className='history-saved-message';saved.textContent=x.message??'';details.append(parameters,saved);const load=button('CARICA ACQUISIZIONE',()=>loadHistorical(x));load.className='primary history-load';details.append(load);card.append(details);if(x.image){const img=document.createElement('img');const url=URL.createObjectURL(x.image);historyURLs.push(url);img.src=url;img.alt='Codice acquisito';img.onclick=()=>viewPhoto(x.image);card.append(img)}const mode=document.createElement('select');for(const [v,t] of [['text','Solo testo'],['both','Testo e immagine'],['image','Solo immagine']])if(v==='text'||x.image)mode.add(new Option(t,v));mode.value=x.image?'both':'text';card.append(mode);const actions=document.createElement('div');actions.className='history-actions';for(const channel of ['WhatsApp','Telegram','Nativa'])actions.append(button(channel,()=>requestShare(x.message,x.image,mode.value,channel,x.id,histNotice)));actions.append(button('Copia',()=>navigator.clipboard.writeText(x.message).then(()=>histNotice('Copiato.')).catch(e=>histNotice(e.message))));if(x.image)actions.append(button('JPEG',()=>download(x.image,x.id+'.jpg')));actions.append(button('Elimina',async()=>{if(confirm('Eliminare questa acquisizione?')){try{await history.remove(x.id);if(currentId===x.id){currentId=null;savedMessage=null;persistCurrent();refreshAttachment()}await renderHistory()}catch(e){histNotice(e.message)}}}));card.append(actions);root.append(card)}}catch(e){histNotice(e.message)}}
 $('btnHistory').onclick=()=>{mainScreen.hidden=true;$('historyScreen').hidden=false;histNotice('');renderHistory()}
 $('historyBack').onclick=()=>{$('historyScreen').hidden=true;mainScreen.hidden=false;historyURLs.forEach(URL.revokeObjectURL);historyURLs=[];$('historyList').replaceChildren()}
 $('clearHistory').onclick=async()=>{if(confirm('Eliminare definitivamente tutto lo storico?'))try{await history.clear();currentId=null;savedMessage=null;persistCurrent();refreshAttachment();await renderHistory()}catch(e){histNotice(e.message)}}
@@ -682,7 +708,7 @@ let ocrSession=null,ocrGeneration=0,ocrBlob=null,ocrConfig=null
 function stopOCR(){ocrGeneration++;if(ocrSession){stopCamera(ocrSession.stream);ocrSession=null;cameraVideo.pause();cameraVideo.srcObject=null} $('ocrCapture').disabled=true}
 async function startOCR(){stopOCR();const token=ocrGeneration;try{const c=await openCamera(loadSettings());if(token!==ocrGeneration){stopCamera(c.stream);return}ocrSession=c;cameraVideo.srcObject=c.stream;await cameraVideo.play();if(token!==ocrGeneration)return;torchAvailable=hasTorch(c.track);btnTorch.disabled=!torchAvailable;decorateButton('btnTorch','torch',torchAvailable?(c.torch?'TORCIA ON':'TORCIA OFF'):'TORCIA NON DISPONIBILE');$('ocrCapture').disabled=false;scannerStatus.textContent=[c.warning,c.track.label,'Pronto'].filter(Boolean).join(' · ')}catch(e){if(token===ocrGeneration){stopOCR();scannerStatus.textContent=e.message}}}
 $('ocrCapture').onclick=async()=>{const token=ocrGeneration;const config=loadSettings();$('ocrCapture').disabled=true;try{const blob=await capture(cameraVideo);if(token!==ocrGeneration)return;stopOCR();const job=ocrGeneration;scannerStatus.textContent='Riconoscimento OCR in corso…';const text=await recognizeOCR(blob,config.ocrMode,p=>{if(job===ocrGeneration)scannerStatus.textContent=p});if(job!==ocrGeneration)return;ocrBlob=blob;ocrConfig=config;const url=URL.createObjectURL(blob);$('ocrPhoto').src=url;$('ocrText').value=text;$('ocrNotice').textContent=text?'Controlla e correggi il testo.':'Nessun testo rilevato: correggi o ripeti.';$('ocrDialog').addEventListener('close',()=>{URL.revokeObjectURL(url);$('ocrPhoto').removeAttribute('src');ocrBlob=null},{once:true});$('ocrDialog').showModal()}catch(e){if(scannerScreen.hidden)return;scannerStatus.textContent='OCR: '+e.message;await startOCR()}}
-$('ocrRetry').onclick=()=>{$('ocrDialog').close();startOCR()};$('ocrCancel').onclick=()=>{$('ocrDialog').close();closeScanner()};$('ocrDialog').addEventListener('cancel',e=>{e.preventDefault();$('ocrCancel').click()});$('ocrConfirm').onclick=async()=>{const text=$('ocrText').value.trim();if(!text||(ocrConfig.ocrMode==='numbers'&&!/^\d+$/.test(text))){$('ocrNotice').textContent='Inserisci un testo valido per la modalità selezionata.';return}const blob=ocrConfig.captureImage?ocrBlob:null;$('ocrDialog').close();closeScanner();const token=++acquisitionToken;currentId=null;savedMessage=null;currentFormat=ocrConfig.ocrMode==='numbers'?'OCR_NUMERI':'OCR_TESTO';rawText.value=text;codeFormat.textContent=currentFormat;setImage(blob);updatePreview();await storeCurrent(token)}
+$('ocrRetry').onclick=()=>{$('ocrDialog').close();startOCR()};$('ocrCancel').onclick=()=>{$('ocrDialog').close();closeScanner()};$('ocrDialog').addEventListener('cancel',e=>{e.preventDefault();$('ocrCancel').click()});$('ocrConfirm').onclick=async()=>{const text=$('ocrText').value.trim();if(!text||(ocrConfig.ocrMode==='numbers'&&!/^\d+$/.test(text))){$('ocrNotice').textContent='Inserisci un testo valido per la modalità selezionata.';return}const blob=ocrConfig.captureImage?ocrBlob:null;$('ocrDialog').close();closeScanner();const token=++acquisitionToken;currentId=null;savedMessage=null;recovered=null;currentFormat=ocrConfig.ocrMode==='numbers'?'OCR_NUMERI':'OCR_TESTO';rawText.value=text;codeFormat.textContent=currentFormat;setImage(blob);updatePreview();await storeCurrent(token)}
 // Fase D: selezione esclusiva e persistenza della stazione.
 const stationButtons = [...document.querySelectorAll('#stationSelector .station-button')]
 function renderStation(station) {
@@ -749,11 +775,13 @@ async function restoreCurrent() {
       // Station and count remain the last values in settings, as in previous versions.
       currentId = typeof draft.currentId === 'string' ? draft.currentId : null
       savedMessage = typeof draft.savedMessage === 'string' ? draft.savedMessage : null
+      recovered = draft.recovered && typeof draft.recovered.id === 'string' ? draft.recovered : null
       if (currentId) {
         try {
           if (!(await history.list()).some(item => item.id === currentId)) { currentId = null; savedMessage = null }
         } catch { currentId = null; savedMessage = null }
       }
+      if (recovered && draft.recoveredImageUnchanged) recovered.image = draft.image ?? null
       setImage(draft.image instanceof Blob ? draft.image : null)
       renderStation(loadSettings().station); renderCount(); renderSeconds(); updatePreview()
       notice.textContent = 'Acquisizione corrente ripristinata.'
