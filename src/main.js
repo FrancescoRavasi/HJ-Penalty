@@ -5,7 +5,7 @@ import {photo,download,capture} from './images.js'
 import JSZip from 'jszip'
 
 import './style.css'
-import { STATIONS } from './penalty.js'
+import { STATIONS, PENALTY_COUNT, PENALTY_SECONDS, normalizePenalty } from './penalty.js'
 import {defaults,loadSettings,saveSettings} from './settings.js'
 import {openCamera,stopCamera,capabilities,hasTorch,setTorch} from './camera.js'
 
@@ -38,6 +38,21 @@ document.querySelector('#app').innerHTML = `
 
 
 
+    </section>
+
+    <section class="penalty-panel" aria-labelledby="penaltyLabel">
+      <label id="penaltyLabel">CONFIGURAZIONE PENALITÀ</label>
+      <div class="penalty-grid">
+        ${[['penaltyCount','Numero penalità',PENALTY_COUNT],['penaltySeconds','Tempo penalità (s)',PENALTY_SECONDS]].map(([id,label,limits]) => `
+          <div class="penalty-field">
+            <label for="${id}">${label}</label>
+            <div class="penalty-stepper">
+              <button type="button" id="${id}Minus" aria-label="Diminuisci ${label}">−</button>
+              <input id="${id}" type="number" inputmode="numeric" min="${limits.min}" max="${limits.max}" step="${limits.step}" value="${limits.initial}">
+              <button type="button" id="${id}Plus" aria-label="Aumenta ${label}">+</button>
+            </div>
+          </div>`).join('')}
+      </div>
     </section>
 
     <section>
@@ -727,4 +742,35 @@ for (const button of stationButtons) {
     }
   })
 }
+// Fase E: numero persistente, durata valida per la sessione corrente.
+let penaltyCount = loadSettings().penaltyCount
+let penaltySeconds = PENALTY_SECONDS.initial
+function bindPenaltyStepper(id, limits, read, write) {
+  const input = $(id), minus = $(id+'Minus'), plus = $(id+'Plus')
+  function render() {
+    const value = read()
+    input.value = String(value)
+    minus.disabled = value <= limits.min
+    plus.disabled = value >= limits.max
+  }
+  function commit(value) {
+    const next = normalizePenalty(value, limits, read())
+    try { if (next !== read()) write(next) }
+    catch (error) { status.textContent = 'Errore salvataggio penalità: ' + error.message }
+    render()
+  }
+  input.addEventListener('change', () => commit(input.value))
+  input.addEventListener('blur', () => commit(input.value))
+  input.addEventListener('keydown', event => {
+    if (event.key === 'Enter') { event.preventDefault(); commit(input.value); input.blur() }
+  })
+  minus.addEventListener('click', () => commit(read() - limits.step))
+  plus.addEventListener('click', () => commit(read() + limits.step))
+  render()
+}
+bindPenaltyStepper('penaltyCount', PENALTY_COUNT, () => penaltyCount, value => {
+  saveSettings({ penaltyCount: value })
+  penaltyCount = value
+})
+bindPenaltyStepper('penaltySeconds', PENALTY_SECONDS, () => penaltySeconds, value => { penaltySeconds = value })
 initPWA()

@@ -1,7 +1,8 @@
-import { DEFAULT_STATION, normalizeStation } from './penalty.js'
+import { DEFAULT_STATION, normalizeStation, PENALTY_COUNT, normalizePenalty } from './penalty.js'
 
 export const defaults = Object.freeze({
   station: DEFAULT_STATION,
+  penaltyCount: PENALTY_COUNT.initial,
   scanMode: 'barcode',
   ocrMode: 'numbers',
   deviceId: '',
@@ -21,6 +22,7 @@ export function loadSettings() {
     return {
       ...defaults,
       station: normalizeStation(s.station),
+      penaltyCount: normalizePenalty(s.penaltyCount, PENALTY_COUNT),
       scanMode: s.scanMode === 'ocr' ? 'ocr' : 'barcode',
       ocrMode: s.ocrMode === 'text' ? 'text' : 'numbers',
 
@@ -53,5 +55,8 @@ export function loadSettings() {
 }
 
 export function saveSettings(s) {
-  localStorage.setItem(key, JSON.stringify({ ...loadSettings(), ...s, station: normalizeStation(s.station ?? loadSettings().station) }))
+  const merged = { ...loadSettings(), ...s }
+  merged.station = normalizeStation(merged.station)
+  merged.penaltyCount = normalizePenalty(merged.penaltyCount, PENALTY_COUNT)
+  localStorage.setItem(key, JSON.stringify(merged))
 }
