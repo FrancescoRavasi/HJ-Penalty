@@ -17,3 +17,9 @@ export function normalizePenalty(value, limits, fallback = limits.initial) {
   if (!Number.isFinite(n)) return fallback
   return Math.max(limits.min, Math.min(limits.max, limits.min + Math.round((n - limits.min) / limits.step) * limits.step))
 }
+
+export function buildPenaltyMessage(raw, station, count, seconds) {
+  const text = typeof raw === 'string' ? raw.trim() : ''
+  if (!text || !STATIONS.includes(station)) return ''
+  return `${text.replace(/\s*[\r\n]+\s*/g, ' ')} - ${station}\n${normalizePenalty(count, PENALTY_COUNT)} x ${normalizePenalty(seconds, PENALTY_SECONDS)}"`
+}

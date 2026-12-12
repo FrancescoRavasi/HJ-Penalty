@@ -5,7 +5,7 @@ import {photo,download,capture} from './images.js'
 import JSZip from 'jszip'
 
 import './style.css'
-import { STATIONS, PENALTY_COUNT, PENALTY_SECONDS, normalizePenalty } from './penalty.js'
+import { STATIONS, PENALTY_COUNT, PENALTY_SECONDS, normalizePenalty, buildPenaltyMessage } from './penalty.js'
 import {defaults,loadSettings,saveSettings} from './settings.js'
 import {openCamera,stopCamera,capabilities,hasTorch,setTorch} from './camera.js'
 
@@ -55,72 +55,19 @@ document.querySelector('#app').innerHTML = `
       </div>
     </section>
 
-    <section>
-
-      <label for="rawText">STRINGA ACQUISITA</label>
-
-      <textarea
-        id="rawText"
-        rows="3"
-        placeholder="Inserisci o scansiona una stringa..."
-      ></textarea>
-
+    <section class="penalty-message-panel">
+      <div class="penalty-message-heading"><label id="messageLabel">PENALITÀ</label><button id="editCode" type="button" class="secondary">Inserisci / modifica codice</button></div>
+      <div id="penaltyMessage" class="penalty-message" aria-labelledby="messageLabel" aria-live="polite"></div>
+      <input id="rawText" type="hidden">
       <div id="codeFormat" class="code-format"></div>
-
     </section>
 
     <section class="settings-panel" id="imagePanel">
       <label>IMMAGINE ACQUISITA</label><img id="imagePreview" hidden alt="Codice acquisito">
-      <label class="setting-row">Modalità condivisione<select id="shareMode"><option value="text">Solo testo</option><option value="both">Testo e immagine</option><option value="image">Solo immagine</option></select></label>
+      <label class="setting-row">Modalità condivisione<select id="shareMode"><option value="text">Solo testo</option><option value="both">Testo e immagine</option></select></label>
       <div class="history-actions"><button id="addPhoto">Allega foto</button><button id="viewPhoto" disabled>Visualizza</button><button id="downloadPhoto" disabled>JPEG</button><button id="removePhoto" disabled>Rimuovi</button></div>
       <input id="photoInput" type="file" accept="image/*" hidden><button id="saveManual" class="primary" disabled>CONFERMA ACQUISIZIONE MANUALE</button>
     </section>
-    <section>
-
-      <label>FORMATO MESSAGGIO</label>
-
-      <div class="format-selector">
-
-        <button id="btnRaw" class="format active">
-          Originale
-        </button>
-
-        <button id="btnCustom" class="format">
-          Personalizzato
-        </button>
-
-      </div>
-
-    </section>
-
-    <section id="customOptions" hidden>
-
-      <label for="prefix">PREFISSO</label>
-
-      <input
-        id="prefix"
-        type="text"
-        value="Codice prodotto: "
-      />
-
-      <label for="suffix">SUFFISSO</label>
-
-      <input
-        id="suffix"
-        type="text"
-        placeholder="Facoltativo"
-      />
-
-    </section>
-
-    <section>
-
-      <label>ANTEPRIMA MESSAGGIO</label>
-
-      <div id="preview" class="preview"></div>
-
-    </section>
-
     <section class="actions">
 
       <button id="btnWhatsApp" class="whatsapp">
@@ -234,6 +181,7 @@ document.querySelector('#app').innerHTML = `
     <button id="resetSettings" class="secondary">RIPRISTINA DEFAULT</button>
   </main>
   <main id="historyScreen" class="app-container" hidden><header class="scanner-header"><button id="historyBack" class="back-button">←</button><h2>STORICO</h2></header><div id="historyStats"></div><div class="history-actions"><button id="exportCSV">CSV</button><button id="exportZIP">ZIP</button><button id="clearHistory">Elimina tutto</button></div><div id="historyStatus" role="status"></div><div id="historyList"></div></main>
+  <dialog id="editCodeDialog"><h3>CODICE ATLETA</h3><label for="editCodeInput">Inserisci o correggi il codice</label><textarea id="editCodeInput" rows="3"></textarea><button id="confirmCode" class="primary">CONFERMA</button><button id="cancelCode">ANNULLA</button></dialog>
   <dialog id="ocrDialog"><h3>VERIFICA TESTO OCR</h3><img id="ocrPhoto" alt="Testo fotografato"><textarea id="ocrText" rows="3"></textarea><p id="ocrNotice" role="status"></p><button id="ocrConfirm" class="primary">CONFERMA</button><button id="ocrRetry">RIPETI</button><button id="ocrCancel">ANNULLA</button></dialog>
   <dialog id="photoDialog"><img id="largePhoto" alt="Immagine acquisita"><button id="closePhoto">Chiudi</button></dialog>
   <dialog id="duplicateDialog"><h3>CODICE GIÀ PRESENTE</h3><p id="duplicateText"></p><button value="new">Salva nuova acquisizione</button><button value="replace">Sostituisci precedente</button><button value="skip">Non salvare nello storico</button></dialog>
@@ -243,15 +191,9 @@ document.querySelector('#app').innerHTML = `
 
 const mainScreen = document.querySelector('#mainScreen')
 const rawText = document.querySelector('#rawText')
-const prefix = document.querySelector('#prefix')
-const suffix = document.querySelector('#suffix')
-const preview = document.querySelector('#preview')
+const preview = document.querySelector('#penaltyMessage')
 const status = document.querySelector('#status')
 const codeFormat = document.querySelector('#codeFormat')
-
-const btnRaw = document.querySelector('#btnRaw')
-const btnCustom = document.querySelector('#btnCustom')
-const customOptions = document.querySelector('#customOptions')
 
 const btnWhatsApp = document.querySelector('#btnWhatsApp')
 const btnTelegram = document.querySelector('#btnTelegram')
@@ -271,68 +213,46 @@ const btnBack = document.querySelector('#btnBack')
 const btnCancelScan = document.querySelector('#btnCancelScan')
 
 let currentImage=null,currentId=null,currentFormat='MANUALE',imageURL=null, acquisitionToken=0
-let messageMode = 'raw'
+let penaltyCount = loadSettings().penaltyCount
+let penaltySeconds = PENALTY_SECONDS.initial
+let savedMessage = null
 let torchAvailable = false
 
 // Generazione messaggio
 
 function getMessage() {
-  const text = rawText.value
-
-  if (!text.trim()) return ''
-
-  if (messageMode === 'custom') {
-    return prefix.value + text + suffix.value
-  }
-
-  return text
+  return buildPenaltyMessage(rawText.value, loadSettings().station, penaltyCount, penaltySeconds)
 }
-
-// Aggiornamento anteprima
 
 function updatePreview() {
   const message = getMessage()
-
-  preview.textContent = message || 'Nessun contenuto'
+  preview.textContent = message || 'Nessuna stringa acquisita'
   preview.classList.toggle('empty', !message)
   btnClear.disabled = !rawText.value && !currentImage
-
-  const disabled = !message
-
-  btnWhatsApp.disabled = disabled
-  btnTelegram.disabled = disabled
-  btnShare.disabled = disabled
-  btnCopy.disabled = disabled
-
-  status.textContent = ''
-  if(document.getElementById('shareMode')) refreshAttachment()
+  btnCopy.disabled = !message
+  refreshAttachment()
 }
 
-// Selezione formato
-
-function setMode(mode) {
-  messageMode = mode
-
-  btnRaw.classList.toggle('active', mode === 'raw')
-  btnCustom.classList.toggle('active', mode === 'custom')
-
-  customOptions.hidden = mode !== 'custom'
-
-  updatePreview()
+const editDialog = document.getElementById('editCodeDialog')
+const editInput = document.getElementById('editCodeInput')
+document.getElementById('editCode').onclick = () => {
+  editInput.value = rawText.value
+  editDialog.showModal()
+  editInput.focus()
 }
-
-btnRaw.addEventListener('click', () => setMode('raw'))
-
-btnCustom.addEventListener('click', () => setMode('custom'))
-
-rawText.addEventListener('input', () => {
-  acquisitionToken++;currentId=null;currentFormat='MANUALE';setImage(null)
-  codeFormat.textContent = ''
-  updatePreview()
-})
-
-prefix.addEventListener('input', updatePreview)
-suffix.addEventListener('input', updatePreview)
+document.getElementById('cancelCode').onclick = () => editDialog.close()
+document.getElementById('confirmCode').onclick = () => {
+  const text = editInput.value.trim()
+  if (!text) { editInput.focus(); return }
+  if (text !== rawText.value) {
+    acquisitionToken++; currentId = null; savedMessage = null
+    currentFormat = 'MANUALE'
+    rawText.value = text
+    codeFormat.textContent = ''
+    updatePreview()
+  }
+  editDialog.close()
+}
 
 // Apertura scanner
 
@@ -358,8 +278,9 @@ btnScan.addEventListener('click', async () => {
     async (text, format, imagePromise) => {
 
       closeScanner()
+      if (!text.trim()) { status.textContent = 'Codice vuoto: acquisizione precedente conservata.'; return }
 
-      const token=++acquisitionToken;currentId=null;currentFormat=format;setImage(null)
+      const token=++acquisitionToken;currentId=null;savedMessage=null;currentFormat=format;setImage(null)
       rawText.value = text
 
       codeFormat.textContent =
@@ -514,13 +435,13 @@ btnCopy.addEventListener('click', async () => {
 
 btnClear.addEventListener('click', () => {
 
-  acquisitionToken++;currentId=null;currentFormat='MANUALE';setImage(null)
+  acquisitionToken++;currentId=null;savedMessage=null;currentFormat='MANUALE';setImage(null)
   rawText.value = ''
   codeFormat.textContent = ''
 
   updatePreview()
 
-  rawText.blur()
+
 
 })
 
@@ -690,8 +611,8 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)endTest()})
 if(import.meta.hot)import.meta.hot.dispose(endTest)
 
 // Storico e allegati
-function refreshAttachment(){const mode=document.getElementById('shareMode'),has=!!currentImage,text=!!getMessage();for(const o of mode.options)o.disabled=o.value!=='text'&&!has;if(!has)mode.value='text';for(const id of ['viewPhoto','downloadPhoto','removePhoto'])document.getElementById(id).disabled=!has;document.getElementById('saveManual').disabled=!text||currentFormat!=='MANUALE'||!!currentId;document.getElementById('saveManual').hidden=document.getElementById('saveManual').disabled;const can=mode.value==='image'?has:mode.value==='both'?has&&text:text;btnWhatsApp.disabled=btnTelegram.disabled=btnShare.disabled=!can}
-function setImage(blob){currentImage=blob;if(imageURL)URL.revokeObjectURL(imageURL);imageURL=blob?URL.createObjectURL(blob):null;const img=document.getElementById('imagePreview');img.hidden=!blob;if(blob)img.src=imageURL;else img.removeAttribute('src');document.getElementById('shareMode').value=blob?'both':'text';refreshAttachment()}
+function refreshAttachment(){const mode=document.getElementById('shareMode'),has=!!currentImage,text=!!getMessage();for(const o of mode.options)o.disabled=o.value!=='text'&&!has;if(!has)mode.value='text';for(const id of ['viewPhoto','downloadPhoto','removePhoto'])document.getElementById(id).disabled=!has;document.getElementById('saveManual').disabled=!text||currentFormat!=='MANUALE'||!!currentId;document.getElementById('saveManual').hidden=document.getElementById('saveManual').disabled;const can=text&&(mode.value!=='both'||has);btnWhatsApp.disabled=btnTelegram.disabled=btnShare.disabled=!can}
+function setImage(blob){currentImage=blob;if(imageURL)URL.revokeObjectURL(imageURL);imageURL=blob?URL.createObjectURL(blob):null;const img=document.getElementById('imagePreview');img.hidden=!blob;if(blob)img.src=imageURL;else img.removeAttribute('src');document.getElementById('shareMode').value='text';refreshAttachment()}
 $('shareMode').onchange=refreshAttachment
 $('addPhoto').onclick=()=>$('photoInput').click()
 $('photoInput').onchange=async()=>{const f=$('photoInput').files[0];$('photoInput').value='';if(!f)return;const token=acquisitionToken;try{const b=await photo(f);if(token!==acquisitionToken)return;setImage(b);if(currentId){const items=await history.list(),item=items.find(x=>x.id===currentId);if(item)await history.save({...item,image:b},loadSettings().historyLimit)}}catch(e){status.textContent=e.message}}
@@ -702,10 +623,10 @@ $('viewPhoto').onclick=()=>viewPhoto(currentImage)
 $('closePhoto').onclick=()=>$('photoDialog').close()
 function duplicate(item){const d=$('duplicateDialog');$('duplicateText').textContent=item.text+' · '+new Date(item.date).toLocaleString('it-IT');return new Promise(resolve=>{d.returnValue='skip';d.addEventListener('close',()=>resolve(d.returnValue),{once:true});d.querySelectorAll('button').forEach(b=>b.onclick=()=>d.close(b.value));d.showModal()})}
 let saving=false
-async function storeCurrent(token=acquisitionToken){if(saving||!getMessage())return;saving=true;$('saveManual').disabled=true;const item={id:crypto.randomUUID(),date:Date.now(),text:rawText.value,format:currentFormat,message:getMessage(),image:currentImage};try{const previous=(await history.list()).find(x=>x.text===item.text);const choice=previous?await duplicate(previous):'new';if(choice==='skip'){status.textContent='Acquisizione non salvata.';return}await history.save(item,loadSettings().historyLimit,choice==='replace'?previous.id:null);if(token===acquisitionToken){currentId=item.id;status.textContent='Acquisizione salvata nello storico.'}}catch(e){status.textContent='Errore salvataggio: '+e.message}finally{saving=false;refreshAttachment()}}
+async function storeCurrent(token=acquisitionToken){if(saving||!getMessage())return;saving=true;$('saveManual').disabled=true;const item={id:crypto.randomUUID(),date:Date.now(),text:rawText.value,format:currentFormat,message:getMessage(),image:currentImage};try{const previous=(await history.list()).find(x=>x.text===item.text);const choice=previous?await duplicate(previous):'new';if(choice==='skip'){status.textContent='Acquisizione non salvata.';return}await history.save(item,loadSettings().historyLimit,choice==='replace'?previous.id:null);if(token===acquisitionToken){currentId=item.id;savedMessage=item.message;status.textContent='Acquisizione salvata nello storico.'}}catch(e){status.textContent='Errore salvataggio: '+e.message}finally{saving=false;refreshAttachment()}}
 $('saveManual').onclick=()=>storeCurrent()
 function requestShare(message,blob,mode,channel,id,notice){const data={};if(mode!=='image')data.text=message;if(mode!=='text'&&blob)data.files=[new File([blob],'codice.jpg',{type:'image/jpeg'})];try{if(data.files&&(!navigator.share||!navigator.canShare?.(data))){notice('Allegati non supportati: scarica il JPEG e copia il testo.');return}if(mode==='text'&&channel!=='Nativa'){window.open((channel==='WhatsApp'?'https://wa.me/?text=':'https://t.me/share/url?url=&text=')+encodeURIComponent(message),'_blank','noopener,noreferrer')}else{if(!navigator.share){notice('Condivisione nativa non supportata.');return}navigator.share(data).then(()=>notice('Condivisione richiesta.')).catch(e=>{if(e.name!=='AbortError')notice('Errore condivisione: '+e.message)})}if(id)history.mark(id,data.files?'Menu nativo (destinazione non verificabile)':channel).catch(e=>notice('Richiesta non registrata: '+e.message));notice(data.files?'Scegli WhatsApp o Telegram nel menu di sistema.':'Condivisione richiesta.')}catch(e){notice(e.message)}}
-function shareCurrent(channel){requestShare(getMessage(),currentImage,$('shareMode').value,channel,currentId,t=>status.textContent=t)}
+function shareCurrent(channel){const message=getMessage();if(!message)return;requestShare(message,currentImage,$('shareMode').value,channel,message===savedMessage?currentId:null,t=>status.textContent=t)}
 const histNotice=t=>$('historyStatus').textContent=t
 function button(label,fn){const b=document.createElement('button');b.textContent=label;b.onclick=fn;return b}
 let historyURLs=[]
@@ -721,7 +642,7 @@ let ocrSession=null,ocrGeneration=0,ocrBlob=null,ocrConfig=null
 function stopOCR(){ocrGeneration++;if(ocrSession){stopCamera(ocrSession.stream);ocrSession=null;cameraVideo.pause();cameraVideo.srcObject=null} $('ocrCapture').disabled=true}
 async function startOCR(){stopOCR();const token=ocrGeneration;try{const c=await openCamera(loadSettings());if(token!==ocrGeneration){stopCamera(c.stream);return}ocrSession=c;cameraVideo.srcObject=c.stream;await cameraVideo.play();if(token!==ocrGeneration)return;torchAvailable=hasTorch(c.track);btnTorch.disabled=!torchAvailable;decorateButton('btnTorch','torch',torchAvailable?(c.torch?'TORCIA ON':'TORCIA OFF'):'TORCIA NON DISPONIBILE');$('ocrCapture').disabled=false;scannerStatus.textContent=[c.warning,c.track.label,'Pronto'].filter(Boolean).join(' · ')}catch(e){if(token===ocrGeneration){stopOCR();scannerStatus.textContent=e.message}}}
 $('ocrCapture').onclick=async()=>{const token=ocrGeneration;const config=loadSettings();$('ocrCapture').disabled=true;try{const blob=await capture(cameraVideo);if(token!==ocrGeneration)return;stopOCR();const job=ocrGeneration;scannerStatus.textContent='Riconoscimento OCR in corso…';const text=await recognizeOCR(blob,config.ocrMode,p=>{if(job===ocrGeneration)scannerStatus.textContent=p});if(job!==ocrGeneration)return;ocrBlob=blob;ocrConfig=config;const url=URL.createObjectURL(blob);$('ocrPhoto').src=url;$('ocrText').value=text;$('ocrNotice').textContent=text?'Controlla e correggi il testo.':'Nessun testo rilevato: correggi o ripeti.';$('ocrDialog').addEventListener('close',()=>{URL.revokeObjectURL(url);$('ocrPhoto').removeAttribute('src');ocrBlob=null},{once:true});$('ocrDialog').showModal()}catch(e){if(scannerScreen.hidden)return;scannerStatus.textContent='OCR: '+e.message;await startOCR()}}
-$('ocrRetry').onclick=()=>{$('ocrDialog').close();startOCR()};$('ocrCancel').onclick=()=>{$('ocrDialog').close();closeScanner()};$('ocrDialog').addEventListener('cancel',e=>{e.preventDefault();$('ocrCancel').click()});$('ocrConfirm').onclick=async()=>{const text=$('ocrText').value.trim();if(!text||(ocrConfig.ocrMode==='numbers'&&!/^\d+$/.test(text))){$('ocrNotice').textContent='Inserisci un testo valido per la modalità selezionata.';return}const blob=ocrConfig.captureImage?ocrBlob:null;$('ocrDialog').close();closeScanner();const token=++acquisitionToken;currentId=null;currentFormat=ocrConfig.ocrMode==='numbers'?'OCR_NUMERI':'OCR_TESTO';rawText.value=text;codeFormat.textContent=currentFormat;setImage(blob);updatePreview();await storeCurrent(token)}
+$('ocrRetry').onclick=()=>{$('ocrDialog').close();startOCR()};$('ocrCancel').onclick=()=>{$('ocrDialog').close();closeScanner()};$('ocrDialog').addEventListener('cancel',e=>{e.preventDefault();$('ocrCancel').click()});$('ocrConfirm').onclick=async()=>{const text=$('ocrText').value.trim();if(!text||(ocrConfig.ocrMode==='numbers'&&!/^\d+$/.test(text))){$('ocrNotice').textContent='Inserisci un testo valido per la modalità selezionata.';return}const blob=ocrConfig.captureImage?ocrBlob:null;$('ocrDialog').close();closeScanner();const token=++acquisitionToken;currentId=null;savedMessage=null;currentFormat=ocrConfig.ocrMode==='numbers'?'OCR_NUMERI':'OCR_TESTO';rawText.value=text;codeFormat.textContent=currentFormat;setImage(blob);updatePreview();await storeCurrent(token)}
 // Fase D: selezione esclusiva e persistenza della stazione.
 const stationButtons = [...document.querySelectorAll('#stationSelector .station-button')]
 function renderStation(station) {
@@ -737,14 +658,13 @@ for (const button of stationButtons) {
     try {
       saveSettings({ station: button.dataset.station })
       renderStation(loadSettings().station)
+      updatePreview()
     } catch (error) {
       status.textContent = 'Errore salvataggio stazione: ' + error.message
     }
   })
 }
 // Fase E: numero persistente, durata valida per la sessione corrente.
-let penaltyCount = loadSettings().penaltyCount
-let penaltySeconds = PENALTY_SECONDS.initial
 function bindPenaltyStepper(id, limits, read, write) {
   const input = $(id), minus = $(id+'Minus'), plus = $(id+'Plus')
   function render() {
@@ -758,6 +678,7 @@ function bindPenaltyStepper(id, limits, read, write) {
     try { if (next !== read()) write(next) }
     catch (error) { status.textContent = 'Errore salvataggio penalità: ' + error.message }
     render()
+    updatePreview()
   }
   input.addEventListener('change', () => commit(input.value))
   input.addEventListener('blur', () => commit(input.value))

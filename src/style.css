@@ -22,3 +22,10 @@
 .penalty-stepper button:last-child{background:var(--yellow);color:#111}
 .penalty-stepper input{height:44px;padding:2px;text-align:center;appearance:textfield;-moz-appearance:textfield;font-weight:700}
 .penalty-stepper input::-webkit-inner-spin-button,.penalty-stepper input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+
+/* Fase F: messaggio unico e modifica codice separata */
+.penalty-message-panel{padding:8px;background:var(--panel);border:1px solid var(--border);border-radius:12px}
+.penalty-message-heading{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.penalty-message-heading button{min-height:36px;padding:5px 8px;font-size:11px}
+.penalty-message{white-space:pre-wrap;overflow-wrap:anywhere;min-height:64px;padding:8px;border:1px solid var(--border);border-radius:8px;background:var(--background);font-size:20px;font-weight:700;line-height:1.35}
+.penalty-message.empty{font-size:14px;font-weight:400;color:var(--muted)}
