@@ -3,7 +3,7 @@ import { initPWA } from './pwa.js'
 import * as history from './history.js'
 import { readCurrent, writeCurrent } from './current.js'
 import {photo,download,capture} from './images.js'
-import JSZip from 'jszip'
+import { makeBackup, readBackup, planImport } from './backup.js'
 
 import './style.css'
 import { STATIONS, PENALTY_COUNT, PENALTY_SECONDS, normalizePenalty, buildPenaltyMessage } from './penalty.js'
@@ -182,7 +182,7 @@ document.querySelector('#app').innerHTML = `
     <button id="saveSettings" class="primary">SALVA IMPOSTAZIONI</button>
     <button id="resetSettings" class="secondary">RIPRISTINA DEFAULT</button>
   </main>
-  <main id="historyScreen" class="app-container" hidden><header class="scanner-header"><button id="historyBack" class="back-button">←</button><h2>STORICO</h2></header><div id="historyStats"></div><div class="history-actions"><button id="exportCSV">CSV</button><button id="exportZIP">ZIP</button><button id="clearHistory">Elimina tutto</button></div><div id="historyStatus" role="status"></div><div id="historyList"></div></main>
+  <main id="historyScreen" class="app-container" hidden><header class="scanner-header"><button id="historyBack" class="back-button">←</button><h2>STORICO</h2></header><div id="historyStats"></div><div class="history-actions"><button id="exportCSV">CSV</button><button id="exportZIP">Esporta backup ZIP</button><button id="importZIP">Importa backup ZIP</button><input id="backupFile" type="file" accept=".zip,application/zip" hidden><button id="clearHistory">Elimina tutto</button></div><div id="historyStatus" role="status"></div><div id="historyList"></div></main>
   <dialog id="editCodeDialog"><h3>CODICE ATLETA</h3><label for="editCodeInput">Inserisci o correggi il codice</label><textarea id="editCodeInput" rows="3"></textarea><button id="confirmCode" class="primary">CONFERMA</button><button id="cancelCode">ANNULLA</button></dialog>
   <dialog id="ocrDialog"><h3>VERIFICA TESTO OCR</h3><img id="ocrPhoto" alt="Testo fotografato"><textarea id="ocrText" rows="3"></textarea><p id="ocrNotice" role="status"></p><button id="ocrConfirm" class="primary">CONFERMA</button><button id="ocrRetry">RIPETI</button><button id="ocrCancel">ANNULLA</button></dialog>
   <dialog id="photoDialog"><div id="largeRevisionFrame" class="revision-frame"><img id="largePhoto" alt="Immagine acquisita"><span class="revision-index" hidden></span></div><button id="closePhoto">Chiudi</button></dialog>
@@ -714,7 +714,18 @@ $('btnHistory').onclick=()=>{mainScreen.hidden=true;$('historyScreen').hidden=fa
 $('historyBack').onclick=()=>{void reconcileOrigin().catch(e=>{status.textContent=e.message});$('historyScreen').hidden=true;mainScreen.hidden=false;historyURLs.forEach(URL.revokeObjectURL);historyURLs=[];$('historyList').replaceChildren()}
 $('clearHistory').onclick=async()=>{if(confirm('Eliminare definitivamente tutto lo storico?'))try{await history.clear();await reconcileOrigin();await renderHistory()}catch(e){histNotice(e.message)}}
 $('exportCSV').onclick=async()=>{try{download(new Blob([history.csv(await history.list())],{type:'text/csv;charset=utf-8'}),'storico.csv')}catch(e){histNotice(e.message)}}
-$('exportZIP').onclick=async()=>{try{const items=await history.list(),zip=new JSZip();zip.file('storico.csv',history.csv(items));for(const x of items)if(x.image)zip.file('immagini/'+x.id+'.jpg',await x.image.arrayBuffer());download(await zip.generateAsync({type:'blob'}),'storico.zip')}catch(e){histNotice(e.message)}}
+$('exportZIP').onclick=async()=>{try{download(await makeBackup(await history.snapshot(),history.csv),'HJ-Penalty-Backup.zip');histNotice('Backup generato.')}catch(e){histNotice(e.message)}}
+let importingBackup=false
+$('importZIP').onclick=()=>{if(!importingBackup&&!saving)$('backupFile').click()}
+$('backupFile').onchange=async()=>{const file=$('backupFile').files[0];$('backupFile').value='';if(!file||importingBackup||saving)return;importingBackup=true;const screen=$('historyScreen');screen.inert=true;try{
+ histNotice('Validazione backup…');const incoming=await readBackup(file),local=await history.snapshot();
+ const mode=confirm('Backup: '+incoming.items.length+' acquisizioni, '+incoming.families.length+' famiglie. '+(incoming.legacy?'Formato precedente: metadati mancanti non recuperabili. ':'')+'\nOK = Unione; Annulla = scelta ripristino completo.')?'merge':(confirm('Vuoi scegliere il ripristino completo?')?'replace':null);if(!mode)return;
+ const plan=await planImport(local,incoming,mode,loadSettings().historyLimit);
+ if(!confirm('Anteprima: '+plan.items.length+' acquisizioni finali; '+plan.added+' nuove; '+plan.identical+' identiche; '+plan.removed+' rimosse. Confermare?'))return;
+ if(mode==='replace'){download(await makeBackup(local,history.csv),'HJ-Penalty-Backup-Preventivo.zip');if(!confirm('Verifica che il backup preventivo sia stato scaricato e conservato. Confermi il ripristino completo?'))return;}
+ await history.applyBackup(plan,local);await reconcileOrigin();await renderHistory();histNotice('Importazione completata: '+plan.items.length+' acquisizioni.');
+ }catch(e){histNotice('Importazione: '+e.message)}finally{screen.inert=false;importingBackup=false}}
+
 refreshAttachment()
 
 let ocrSession=null,ocrGeneration=0,ocrBlob=null,ocrConfig=null

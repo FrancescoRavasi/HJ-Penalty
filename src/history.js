@@ -44,3 +44,7 @@ export async function saveRecovered(item,limit,source){
     }
   })
 }
+
+export async function snapshot(){const d=await db;return new Promise((resolve,reject)=>{const t=d.transaction(['items','families'],'readonly'),a=t.objectStore('items').getAll(),b=t.objectStore('families').getAll();t.oncomplete=()=>resolve({items:a.result,families:b.result});t.onabort=t.onerror=()=>reject(t.error||Error('Lettura backup fallita'))})}
+// Compare the exact snapshot again inside the write transaction; abort on concurrent changes.
+export async function applyBackup(plan,expected){const d=await db;return new Promise((resolve,reject)=>{const t=d.transaction(['items','families'],'readwrite'),s=t.objectStore('items'),f=t.objectStore('families'),a=s.getAll(),b=f.getAll();let failure; t.oncomplete=()=>resolve();t.onabort=t.onerror=()=>reject(failure||t.error||Error('Importazione annullata'));let ready=0;const check=()=>{if(++ready!==2)return;const sig=v=>JSON.stringify(v.map(x=>({...x,image:x.image?{size:x.image.size,type:x.image.type}:null})));if(sig(a.result)!==sig(expected.items)||sig(b.result)!==sig(expected.families)){failure=Error('Storico cambiato: ripetere importazione');t.abort();return}try{s.clear();f.clear();for(const x of plan.items)s.add(x);for(const x of plan.families)f.add(x)}catch(e){failure=e;t.abort()}};a.onsuccess=b.onsuccess=check})}
