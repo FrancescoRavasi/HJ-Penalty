@@ -675,12 +675,12 @@ async function saveRecovered(token,channel){
   const item={id:crypto.randomUUID(),date:Date.now(),text:rawText.value,format:currentFormat,message:getMessage(),image:currentImage,schemaVersion:history.RECORD_VERSION,station:loadSettings().station,penaltyCount,penaltySeconds,parentId:recovered.id}
   if(channel){item.lastShare=Date.now();item.channel=channel}
   try{
-    await history.saveRecovered(item,loadSettings().historyLimit)
+    Object.assign(item,await history.saveRecovered(item,loadSettings().historyLimit))
     if(token===acquisitionToken&&recovered){currentId=item.id;savedMessage=item.message;recovered=baseline(item);persistCurrent();status.textContent='Nuova acquisizione salvata. Originale conservata.'}
   }catch(e){status.textContent='Errore salvataggio nuova acquisizione: '+e.message}
   finally{saving=false;refreshAttachment()}
 }
-function baseline(item){return {id:item.id,text:item.text,station:item.station,penaltyCount:item.penaltyCount,penaltySeconds:item.penaltySeconds,image:item.image??null}}
+function baseline(item){return {id:item.id,rootId:item.rootId,revision:item.revision,text:item.text,station:item.station,penaltyCount:item.penaltyCount,penaltySeconds:item.penaltySeconds,image:item.image??null}}
 function loadHistorical(item){
   if(saving)return
   if(typeof item.text!=='string'||!item.text.trim()){histNotice('Codice storico non valido.');return}
