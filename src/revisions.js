@@ -27,7 +27,7 @@ export function legacyFamilies(items) {
 }
 export function nextRevision(parent,item,family,items) {
   const rootId=parent.rootId||parent.id
-  const max=Math.max(1,family?.lastRevision||0,...items.filter(x=>x.rootId===rootId).map(x=>x.revision||0))
+  const max=Math.max(1,family?.lastRevision||0,parent.revision||0,...items.filter(x=>x.rootId===rootId).map(x=>x.revision||0))
   if(!Number.isSafeInteger(max)||max>=Number.MAX_SAFE_INTEGER)throw new Error('Indice revisione non valido')
   return {original:parent.revision?null:{...parent,rootId,revision:1},item:{...item,rootId,revision:max+1},family:{rootId,lastRevision:max+1}}
 }

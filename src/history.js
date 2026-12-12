@@ -14,11 +14,13 @@ export const remove=id=>tx('readwrite',s=>s.delete(id))
 export const clear=()=>tx('readwrite',s=>s.clear())
 export const save=(item,limit,replace)=>tx('readwrite',s=>{if(replace)s.delete(replace);s.put(item);const r=s.getAll();r.onsuccess=()=>r.result.sort((a,b)=>b.date-a.date).slice(limit).forEach(x=>s.delete(x.id))})
 export const trim=limit=>tx('readwrite',s=>{const r=s.getAll();r.onsuccess=()=>r.result.sort((a,b)=>b.date-a.date).slice(limit).forEach(x=>s.delete(x.id))})
+export const get=id=>tx('readonly',(s,done)=>{const r=s.get(id);r.onsuccess=()=>done(r.result)})
+export const updateImage=(id,image)=>tx('readwrite',s=>{const r=s.get(id);r.onsuccess=()=>{if(r.result)s.put({...r.result,image})}})
 export const mark=(id,channel)=>tx('readwrite',s=>{const r=s.get(id);r.onsuccess=()=>{if(r.result)s.put({...r.result,lastShare:Date.now(),channel})}})
 export function csv(items){const cell=v=>'"'+String(v??'').replace(/^[\s]*[=+\-@\t\r]/,m=>"'"+m).replaceAll('"','""')+'"';return '\ufeff'+[['ID','Data','Formato','Codice','Messaggio','Immagine','Ultima richiesta','Canale','Versione struttura','Stazione','Numero penalità','Tempo penalità (s)'],...items.map(x=>[x.id,new Date(x.date).toISOString(),x.format,x.text,x.message,x.image?x.id+'.jpg':'',x.lastShare?new Date(x.lastShare).toISOString():'',x.channel,x.schemaVersion,hasPenalty(x)?x.station:'',hasPenalty(x)?x.penaltyCount:'',hasPenalty(x)?x.penaltySeconds:''])].map(r=>r.map(cell).join(';')).join('\r\n')}
 
 // Allocate the index and save both records in a single transaction.
-export async function saveRecovered(item,limit){
+export async function saveRecovered(item,limit,source){
   const d=await db
   return new Promise((resolve,reject)=>{
     const t=d.transaction(['items','families'],'readwrite'), store=t.objectStore('items'), families=t.objectStore('families')
@@ -29,13 +31,13 @@ export async function saveRecovered(item,limit){
     const r=store.getAll()
     r.onsuccess=()=>{
       const items=r.result, parent=items.find(x=>x.id===item.parentId)
-      if(!parent)return abort('Acquisizione di origine non più disponibile.')
+      if(!parent && (!source || source.id!==item.parentId))return abort('Acquisizione di origine non valida.')
       if(items.length>=limit)return abort('Storico pieno: aumenta il limite o libera spazio.')
-      const rootId=parent.rootId||parent.id, q=families.get(rootId)
+      const origin=parent||source, rootId=origin.rootId||origin.id, q=families.get(rootId)
       q.onsuccess=()=>{
         try{
-          const result=nextRevision(parent,item,q.result,items)
-          if(result.original)store.put(result.original)
+          const result=nextRevision(origin,item,q.result,items)
+          if(parent&&result.original)store.put(result.original)
           store.add(result.item);families.put(result.family);saved=result.item
         }catch(e){abort(e.message)}
       }
