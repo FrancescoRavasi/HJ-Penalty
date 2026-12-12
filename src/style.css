@@ -33,3 +33,5 @@
 /* G1: parametri e messaggio salvato nello storico */
 .history-penalty-details{display:grid;gap:6px;min-width:0}
 .history-saved-message{white-space:pre-wrap;overflow-wrap:anywhere;font-weight:600}
+
+#draftStatus{font-size:12px;color:var(--muted);overflow-wrap:anywhere}#draftStatus:empty{display:none}

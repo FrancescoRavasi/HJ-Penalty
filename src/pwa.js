@@ -1,7 +1,7 @@
 import { version } from '../package.json'
 import "./pwa-update.css"
 
-export function initPWA() {
+export function initPWA({ beforeUpdate = async () => true } = {}) {
   const $ = id => document.getElementById(id)
   const panel = $('pwaPanel')
   panel.innerHTML = `<div class="pwa-line"><span id="networkState" role="status"></span><span id="pwaVersion"></span></div><button id="installApp" hidden>INSTALLA APP</button><button id="iosInstall" hidden>COME INSTALLARE SU IPHONE</button><p id="iosHelp" hidden>In Safari apri Condividi, scegli Aggiungi alla schermata Home e conferma. Se presente, abilita Apri come app web.</p><button id="applyUpdate" hidden>AGGIORNAMENTO DISPONIBILE</button><p id="pwaStatus" role="status"></p>`
@@ -81,9 +81,15 @@ export function initPWA() {
       report('Verifica non riuscita: ' + e.message, true)
     } finally { checking = false; $('checkUpdates').disabled = false }
   }
-  function apply() {
-    if (updating || !syncWaiting()) return
+  let preparing = false
+  async function apply() {
+    if (preparing || updating || !syncWaiting()) return
     if (!confirm('Aggiornare ora? Salva prima le impostazioni e termina le acquisizioni. Il contenuto non salvato potrebbe andare perso.')) return
+    preparing = true
+    try {
+      if (!await beforeUpdate()) { report('Aggiornamento rinviato: acquisizione corrente non memorizzata.', true); return }
+    } catch (error) { report('Aggiornamento rinviato: ' + error.message, true); return }
+    finally { preparing = false }
     const worker = registration.waiting
     if (!worker) { report('Aggiornamento non più in attesa. Ripeti la verifica.'); return }
     updating = true

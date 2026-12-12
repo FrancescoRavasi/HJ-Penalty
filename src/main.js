@@ -1,6 +1,7 @@
 import {recognizeOCR} from './ocr.js'
 import { initPWA } from './pwa.js'
 import * as history from './history.js'
+import { readCurrent, writeCurrent } from './current.js'
 import {photo,download,capture} from './images.js'
 import JSZip from 'jszip'
 
@@ -92,6 +93,7 @@ document.querySelector('#app').innerHTML = `
 
     </section>
 
+    <div id="draftStatus" role="status"></div>
     <div id="status" role="status"></div>
 
 
@@ -216,6 +218,41 @@ let currentImage=null,currentId=null,currentFormat='MANUALE',imageURL=null, acqu
 let penaltyCount = loadSettings().penaltyCount
 let penaltySeconds = PENALTY_SECONDS.initial
 let savedMessage = null
+let draftReady = false
+let draftSequence = 0
+let pendingDraft = Promise.resolve(true)
+let lastDraft = undefined
+function persistCurrent() {
+  if (!draftReady) return
+  const draft = rawText.value.trim() || currentImage ? {
+    schemaVersion: 1, text: rawText.value, image: currentImage,
+    format: currentFormat, formatLabel: codeFormat.textContent,
+    station: loadSettings().station, penaltyCount, penaltySeconds,
+    currentId, savedMessage
+  } : null
+  if (lastDraft !== undefined && (draft === null && lastDraft === null || draft && lastDraft && Object.keys(draft).every(key => draft[key] === lastDraft[key]))) return
+  lastDraft = draft
+  const sequence = ++draftSequence
+  const notice = document.getElementById('draftStatus')
+  notice.textContent = 'Memorizzazione acquisizione corrente…'
+  // Queue snapshots in order, including deletion. A failed write does not block later writes.
+  pendingDraft = pendingDraft.then(() => writeCurrent(draft)).then(() => {
+    if (sequence === draftSequence) notice.textContent = draft ? 'Acquisizione corrente memorizzata.' : ''
+    return true
+  }).catch(error => {
+    if (sequence === draftSequence) {
+      lastDraft = undefined
+      notice.textContent = 'Acquisizione corrente non memorizzata: ' + error.message
+    }
+    return false
+  })
+}
+async function flushCurrent() {
+  if (draftSequence) persistCurrent()
+  let pending
+  do { pending = pendingDraft; await pending } while (pending !== pendingDraft)
+  return pending
+}
 let torchAvailable = false
 
 // Generazione messaggio
@@ -231,6 +268,7 @@ function updatePreview() {
   btnClear.disabled = !rawText.value && !currentImage
   btnCopy.disabled = !message
   refreshAttachment()
+  persistCurrent()
 }
 
 const editDialog = document.getElementById('editCodeDialog')
@@ -280,12 +318,13 @@ btnScan.addEventListener('click', async () => {
       closeScanner()
       if (!text.trim()) { status.textContent = 'Codice vuoto: acquisizione precedente conservata.'; return }
 
-      const token=++acquisitionToken;currentId=null;savedMessage=null;currentFormat=format;setImage(null)
+      const token=++acquisitionToken;currentId=null;savedMessage=null;currentFormat=format
       rawText.value = text
 
       codeFormat.textContent =
         'Formato rilevato: ' + format
 
+      setImage(null)
       updatePreview()
 
       status.textContent =
@@ -435,9 +474,10 @@ btnCopy.addEventListener('click', async () => {
 
 btnClear.addEventListener('click', () => {
 
-  acquisitionToken++;currentId=null;savedMessage=null;currentFormat='MANUALE';setImage(null)
+  acquisitionToken++;currentId=null;savedMessage=null;currentFormat='MANUALE'
   rawText.value = ''
   codeFormat.textContent = ''
+  setImage(null)
 
   updatePreview()
 
@@ -612,7 +652,7 @@ if(import.meta.hot)import.meta.hot.dispose(endTest)
 
 // Storico e allegati
 function refreshAttachment(){const mode=document.getElementById('shareMode'),has=!!currentImage,text=!!getMessage();for(const o of mode.options)o.disabled=o.value!=='text'&&!has;if(!has)mode.value='text';for(const id of ['viewPhoto','downloadPhoto','removePhoto'])document.getElementById(id).disabled=!has;document.getElementById('saveManual').disabled=!text||currentFormat!=='MANUALE'||!!currentId;document.getElementById('saveManual').hidden=document.getElementById('saveManual').disabled;const can=text&&(mode.value!=='both'||has);btnWhatsApp.disabled=btnTelegram.disabled=btnShare.disabled=!can}
-function setImage(blob){currentImage=blob;if(imageURL)URL.revokeObjectURL(imageURL);imageURL=blob?URL.createObjectURL(blob):null;const img=document.getElementById('imagePreview');img.hidden=!blob;if(blob)img.src=imageURL;else img.removeAttribute('src');document.getElementById('shareMode').value='text';refreshAttachment()}
+function setImage(blob){currentImage=blob;if(imageURL)URL.revokeObjectURL(imageURL);imageURL=blob?URL.createObjectURL(blob):null;const img=document.getElementById('imagePreview');img.hidden=!blob;if(blob)img.src=imageURL;else img.removeAttribute('src');document.getElementById('shareMode').value='text';updatePreview()}
 $('shareMode').onchange=refreshAttachment
 $('addPhoto').onclick=()=>$('photoInput').click()
 $('photoInput').onchange=async()=>{const f=$('photoInput').files[0];$('photoInput').value='';if(!f)return;const token=acquisitionToken;try{const b=await photo(f);if(token!==acquisitionToken)return;setImage(b);if(currentId){const items=await history.list(),item=items.find(x=>x.id===currentId);if(item)await history.save({...item,image:b},loadSettings().historyLimit)}}catch(e){status.textContent=e.message}}
@@ -623,17 +663,17 @@ $('viewPhoto').onclick=()=>viewPhoto(currentImage)
 $('closePhoto').onclick=()=>$('photoDialog').close()
 function duplicate(item){const d=$('duplicateDialog');$('duplicateText').textContent=item.text+' · '+new Date(item.date).toLocaleString('it-IT');return new Promise(resolve=>{d.returnValue='skip';d.addEventListener('close',()=>resolve(d.returnValue),{once:true});d.querySelectorAll('button').forEach(b=>b.onclick=()=>d.close(b.value));d.showModal()})}
 let saving=false
-async function storeCurrent(token=acquisitionToken){if(saving||!getMessage())return;saving=true;$('saveManual').disabled=true;const station=loadSettings().station;const item={id:crypto.randomUUID(),date:Date.now(),text:rawText.value,format:currentFormat,message:buildPenaltyMessage(rawText.value,station,penaltyCount,penaltySeconds),image:currentImage,schemaVersion:history.RECORD_VERSION,station,penaltyCount,penaltySeconds};try{const previous=(await history.list()).find(x=>x.text===item.text);const choice=previous?await duplicate(previous):'new';if(choice==='skip'){status.textContent='Acquisizione non salvata.';return}await history.save(item,loadSettings().historyLimit,choice==='replace'?previous.id:null);if(token===acquisitionToken){currentId=item.id;savedMessage=item.message;status.textContent='Acquisizione salvata nello storico.'}}catch(e){status.textContent='Errore salvataggio: '+e.message}finally{saving=false;refreshAttachment()}}
+async function storeCurrent(token=acquisitionToken){if(saving||!getMessage())return;saving=true;$('saveManual').disabled=true;const station=loadSettings().station;const item={id:crypto.randomUUID(),date:Date.now(),text:rawText.value,format:currentFormat,message:buildPenaltyMessage(rawText.value,station,penaltyCount,penaltySeconds),image:currentImage,schemaVersion:history.RECORD_VERSION,station,penaltyCount,penaltySeconds};try{const previous=(await history.list()).find(x=>x.text===item.text);const choice=previous?await duplicate(previous):'new';if(choice==='skip'){status.textContent='Acquisizione non salvata.';return}await history.save(item,loadSettings().historyLimit,choice==='replace'?previous.id:null);if(token===acquisitionToken){currentId=item.id;savedMessage=item.message;persistCurrent();status.textContent='Acquisizione salvata nello storico.'}}catch(e){status.textContent='Errore salvataggio: '+e.message}finally{saving=false;refreshAttachment()}}
 $('saveManual').onclick=()=>storeCurrent()
 function requestShare(message,blob,mode,channel,id,notice){const data={};if(mode!=='image')data.text=message;if(mode!=='text'&&blob)data.files=[new File([blob],'codice.jpg',{type:'image/jpeg'})];try{if(data.files&&(!navigator.share||!navigator.canShare?.(data))){notice('Allegati non supportati: scarica il JPEG e copia il testo.');return}if(mode==='text'&&channel!=='Nativa'){window.open((channel==='WhatsApp'?'https://wa.me/?text=':'https://t.me/share/url?url=&text=')+encodeURIComponent(message),'_blank','noopener,noreferrer')}else{if(!navigator.share){notice('Condivisione nativa non supportata.');return}navigator.share(data).then(()=>notice('Condivisione richiesta.')).catch(e=>{if(e.name!=='AbortError')notice('Errore condivisione: '+e.message)})}if(id)history.mark(id,data.files?'Menu nativo (destinazione non verificabile)':channel).catch(e=>notice('Richiesta non registrata: '+e.message));notice(data.files?'Scegli WhatsApp o Telegram nel menu di sistema.':'Condivisione richiesta.')}catch(e){notice(e.message)}}
 function shareCurrent(channel){const message=getMessage();if(!message)return;requestShare(message,currentImage,$('shareMode').value,channel,message===savedMessage?currentId:null,t=>status.textContent=t)}
 const histNotice=t=>$('historyStatus').textContent=t
 function button(label,fn){const b=document.createElement('button');b.textContent=label;b.onclick=fn;return b}
 let historyURLs=[]
-async function renderHistory(){try{const items=await history.list();historyURLs.forEach(URL.revokeObjectURL);historyURLs=[];const root=$('historyList');root.replaceChildren();$('historyStats').textContent=`${items.length}/${loadSettings().historyLimit} acquisizioni · ${((items.reduce((n,x)=>n+(x.image?.size||0)+new Blob([JSON.stringify({...x,image:null})]).size,0))/1000000).toFixed(2)} MB (stima dati)`;for(const x of items){const card=document.createElement('section');card.className='settings-panel history-card';const title=document.createElement('strong');title.textContent=x.text;const meta=document.createElement('small');meta.textContent=x.format+' · '+new Date(x.date).toLocaleString('it-IT')+(x.lastShare?' · Ultima richiesta: '+new Date(x.lastShare).toLocaleString('it-IT'):'');card.append(title,meta);const details=document.createElement('div');details.className='history-penalty-details';const parameters=document.createElement('small');parameters.textContent=history.hasPenalty(x)?`Stazione: ${x.station} · Numero: ${x.penaltyCount} · Tempo: ${x.penaltySeconds} s`:'Parametri separati non disponibili (acquisizione precedente)';const saved=document.createElement('div');saved.className='history-saved-message';saved.textContent=x.message??'';details.append(parameters,saved);card.append(details);if(x.image){const img=document.createElement('img');const url=URL.createObjectURL(x.image);historyURLs.push(url);img.src=url;img.alt='Codice acquisito';img.onclick=()=>viewPhoto(x.image);card.append(img)}const mode=document.createElement('select');for(const [v,t] of [['text','Solo testo'],['both','Testo e immagine'],['image','Solo immagine']])if(v==='text'||x.image)mode.add(new Option(t,v));mode.value=x.image?'both':'text';card.append(mode);const actions=document.createElement('div');actions.className='history-actions';for(const channel of ['WhatsApp','Telegram','Nativa'])actions.append(button(channel,()=>requestShare(x.message,x.image,mode.value,channel,x.id,histNotice)));actions.append(button('Copia',()=>navigator.clipboard.writeText(x.message).then(()=>histNotice('Copiato.')).catch(e=>histNotice(e.message))));if(x.image)actions.append(button('JPEG',()=>download(x.image,x.id+'.jpg')));actions.append(button('Elimina',async()=>{if(confirm('Eliminare questa acquisizione?')){try{await history.remove(x.id);await renderHistory()}catch(e){histNotice(e.message)}}}));card.append(actions);root.append(card)}}catch(e){histNotice(e.message)}}
+async function renderHistory(){try{const items=await history.list();historyURLs.forEach(URL.revokeObjectURL);historyURLs=[];const root=$('historyList');root.replaceChildren();$('historyStats').textContent=`${items.length}/${loadSettings().historyLimit} acquisizioni · ${((items.reduce((n,x)=>n+(x.image?.size||0)+new Blob([JSON.stringify({...x,image:null})]).size,0))/1000000).toFixed(2)} MB (stima dati)`;for(const x of items){const card=document.createElement('section');card.className='settings-panel history-card';const title=document.createElement('strong');title.textContent=x.text;const meta=document.createElement('small');meta.textContent=x.format+' · '+new Date(x.date).toLocaleString('it-IT')+(x.lastShare?' · Ultima richiesta: '+new Date(x.lastShare).toLocaleString('it-IT'):'');card.append(title,meta);const details=document.createElement('div');details.className='history-penalty-details';const parameters=document.createElement('small');parameters.textContent=history.hasPenalty(x)?`Stazione: ${x.station} · Numero: ${x.penaltyCount} · Tempo: ${x.penaltySeconds} s`:'Parametri separati non disponibili (acquisizione precedente)';const saved=document.createElement('div');saved.className='history-saved-message';saved.textContent=x.message??'';details.append(parameters,saved);card.append(details);if(x.image){const img=document.createElement('img');const url=URL.createObjectURL(x.image);historyURLs.push(url);img.src=url;img.alt='Codice acquisito';img.onclick=()=>viewPhoto(x.image);card.append(img)}const mode=document.createElement('select');for(const [v,t] of [['text','Solo testo'],['both','Testo e immagine'],['image','Solo immagine']])if(v==='text'||x.image)mode.add(new Option(t,v));mode.value=x.image?'both':'text';card.append(mode);const actions=document.createElement('div');actions.className='history-actions';for(const channel of ['WhatsApp','Telegram','Nativa'])actions.append(button(channel,()=>requestShare(x.message,x.image,mode.value,channel,x.id,histNotice)));actions.append(button('Copia',()=>navigator.clipboard.writeText(x.message).then(()=>histNotice('Copiato.')).catch(e=>histNotice(e.message))));if(x.image)actions.append(button('JPEG',()=>download(x.image,x.id+'.jpg')));actions.append(button('Elimina',async()=>{if(confirm('Eliminare questa acquisizione?')){try{await history.remove(x.id);if(currentId===x.id){currentId=null;savedMessage=null;persistCurrent();refreshAttachment()}await renderHistory()}catch(e){histNotice(e.message)}}}));card.append(actions);root.append(card)}}catch(e){histNotice(e.message)}}
 $('btnHistory').onclick=()=>{mainScreen.hidden=true;$('historyScreen').hidden=false;histNotice('');renderHistory()}
 $('historyBack').onclick=()=>{$('historyScreen').hidden=true;mainScreen.hidden=false;historyURLs.forEach(URL.revokeObjectURL);historyURLs=[];$('historyList').replaceChildren()}
-$('clearHistory').onclick=async()=>{if(confirm('Eliminare definitivamente tutto lo storico?'))try{await history.clear();currentId=null;await renderHistory()}catch(e){histNotice(e.message)}}
+$('clearHistory').onclick=async()=>{if(confirm('Eliminare definitivamente tutto lo storico?'))try{await history.clear();currentId=null;savedMessage=null;persistCurrent();refreshAttachment();await renderHistory()}catch(e){histNotice(e.message)}}
 $('exportCSV').onclick=async()=>{try{download(new Blob([history.csv(await history.list())],{type:'text/csv;charset=utf-8'}),'storico.csv')}catch(e){histNotice(e.message)}}
 $('exportZIP').onclick=async()=>{try{const items=await history.list(),zip=new JSZip();zip.file('storico.csv',history.csv(items));for(const x of items)if(x.image)zip.file('immagini/'+x.id+'.jpg',await x.image.arrayBuffer());download(await zip.generateAsync({type:'blob'}),'storico.zip')}catch(e){histNotice(e.message)}}
 refreshAttachment()
@@ -688,10 +728,41 @@ function bindPenaltyStepper(id, limits, read, write) {
   minus.addEventListener('click', () => commit(read() - limits.step))
   plus.addEventListener('click', () => commit(read() + limits.step))
   render()
+  return render
 }
-bindPenaltyStepper('penaltyCount', PENALTY_COUNT, () => penaltyCount, value => {
+const renderCount = bindPenaltyStepper('penaltyCount', PENALTY_COUNT, () => penaltyCount, value => {
   saveSettings({ penaltyCount: value })
   penaltyCount = value
 })
-bindPenaltyStepper('penaltySeconds', PENALTY_SECONDS, () => penaltySeconds, value => { penaltySeconds = value })
-initPWA()
+const renderSeconds = bindPenaltyStepper('penaltySeconds', PENALTY_SECONDS, () => penaltySeconds, value => { penaltySeconds = value })
+async function restoreCurrent() {
+  mainScreen.inert = true
+  const notice = $('draftStatus')
+  notice.textContent = 'Ripristino acquisizione corrente…'
+  try {
+    const draft = await readCurrent()
+    if (draft && draft.schemaVersion === 1 && typeof draft.text === 'string' && (draft.text.trim() || draft.image instanceof Blob)) {
+      rawText.value = draft.text
+      currentFormat = typeof draft.format === 'string' ? draft.format : 'MANUALE'
+      codeFormat.textContent = typeof draft.formatLabel === 'string' ? draft.formatLabel : ''
+      penaltySeconds = normalizePenalty(draft.penaltySeconds, PENALTY_SECONDS)
+      // Station and count remain the last values in settings, as in previous versions.
+      currentId = typeof draft.currentId === 'string' ? draft.currentId : null
+      savedMessage = typeof draft.savedMessage === 'string' ? draft.savedMessage : null
+      if (currentId) {
+        try {
+          if (!(await history.list()).some(item => item.id === currentId)) { currentId = null; savedMessage = null }
+        } catch { currentId = null; savedMessage = null }
+      }
+      setImage(draft.image instanceof Blob ? draft.image : null)
+      renderStation(loadSettings().station); renderCount(); renderSeconds(); updatePreview()
+      notice.textContent = 'Acquisizione corrente ripristinata.'
+    } else notice.textContent = ''
+  } catch (error) {
+    notice.textContent = 'Ripristino non riuscito: ' + error.message
+  } finally {
+    draftReady = true
+    mainScreen.inert = false
+  }
+}
+restoreCurrent().then(() => initPWA({ beforeUpdate: flushCurrent }))
