@@ -29,3 +29,7 @@
 .penalty-message-heading button{min-height:36px;padding:5px 8px;font-size:11px}
 .penalty-message{white-space:pre-wrap;overflow-wrap:anywhere;min-height:64px;padding:8px;border:1px solid var(--border);border-radius:8px;background:var(--background);font-size:20px;font-weight:700;line-height:1.35}
 .penalty-message.empty{font-size:14px;font-weight:400;color:var(--muted)}
+
+/* G1: parametri e messaggio salvato nello storico */
+.history-penalty-details{display:grid;gap:6px;min-width:0}
+.history-saved-message{white-space:pre-wrap;overflow-wrap:anywhere;font-weight:600}
