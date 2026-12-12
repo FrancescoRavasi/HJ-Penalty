@@ -5,6 +5,7 @@ import {photo,download,capture} from './images.js'
 import JSZip from 'jszip'
 
 import './style.css'
+import { STATIONS } from './penalty.js'
 import {defaults,loadSettings,saveSettings} from './settings.js'
 import {openCamera,stopCamera,capabilities,hasTorch,setTorch} from './camera.js'
 
@@ -23,6 +24,12 @@ document.querySelector('#app').innerHTML = `
     </header>
 
     <section id="pwaPanel" class="pwa-panel" aria-label="Stato applicazione"></section>
+    <section class="station-panel" aria-labelledby="stationLabel">
+      <label id="stationLabel">STAZIONE</label>
+      <div id="stationSelector" class="station-selector" role="group" aria-labelledby="stationLabel">
+        ${STATIONS.map(station => `<button type="button" class="station-button" data-station="${station}" aria-pressed="false">${station}</button>`).join('')}
+      </div>
+    </section>
     <section class="acquisition">
 
       <button id="btnScan" class="primary">
@@ -700,4 +707,24 @@ function stopOCR(){ocrGeneration++;if(ocrSession){stopCamera(ocrSession.stream);
 async function startOCR(){stopOCR();const token=ocrGeneration;try{const c=await openCamera(loadSettings());if(token!==ocrGeneration){stopCamera(c.stream);return}ocrSession=c;cameraVideo.srcObject=c.stream;await cameraVideo.play();if(token!==ocrGeneration)return;torchAvailable=hasTorch(c.track);btnTorch.disabled=!torchAvailable;decorateButton('btnTorch','torch',torchAvailable?(c.torch?'TORCIA ON':'TORCIA OFF'):'TORCIA NON DISPONIBILE');$('ocrCapture').disabled=false;scannerStatus.textContent=[c.warning,c.track.label,'Pronto'].filter(Boolean).join(' · ')}catch(e){if(token===ocrGeneration){stopOCR();scannerStatus.textContent=e.message}}}
 $('ocrCapture').onclick=async()=>{const token=ocrGeneration;const config=loadSettings();$('ocrCapture').disabled=true;try{const blob=await capture(cameraVideo);if(token!==ocrGeneration)return;stopOCR();const job=ocrGeneration;scannerStatus.textContent='Riconoscimento OCR in corso…';const text=await recognizeOCR(blob,config.ocrMode,p=>{if(job===ocrGeneration)scannerStatus.textContent=p});if(job!==ocrGeneration)return;ocrBlob=blob;ocrConfig=config;const url=URL.createObjectURL(blob);$('ocrPhoto').src=url;$('ocrText').value=text;$('ocrNotice').textContent=text?'Controlla e correggi il testo.':'Nessun testo rilevato: correggi o ripeti.';$('ocrDialog').addEventListener('close',()=>{URL.revokeObjectURL(url);$('ocrPhoto').removeAttribute('src');ocrBlob=null},{once:true});$('ocrDialog').showModal()}catch(e){if(scannerScreen.hidden)return;scannerStatus.textContent='OCR: '+e.message;await startOCR()}}
 $('ocrRetry').onclick=()=>{$('ocrDialog').close();startOCR()};$('ocrCancel').onclick=()=>{$('ocrDialog').close();closeScanner()};$('ocrDialog').addEventListener('cancel',e=>{e.preventDefault();$('ocrCancel').click()});$('ocrConfirm').onclick=async()=>{const text=$('ocrText').value.trim();if(!text||(ocrConfig.ocrMode==='numbers'&&!/^\d+$/.test(text))){$('ocrNotice').textContent='Inserisci un testo valido per la modalità selezionata.';return}const blob=ocrConfig.captureImage?ocrBlob:null;$('ocrDialog').close();closeScanner();const token=++acquisitionToken;currentId=null;currentFormat=ocrConfig.ocrMode==='numbers'?'OCR_NUMERI':'OCR_TESTO';rawText.value=text;codeFormat.textContent=currentFormat;setImage(blob);updatePreview();await storeCurrent(token)}
+// Fase D: selezione esclusiva e persistenza della stazione.
+const stationButtons = [...document.querySelectorAll('#stationSelector .station-button')]
+function renderStation(station) {
+  for (const button of stationButtons) {
+    const active = button.dataset.station === station
+    button.classList.toggle('active', active)
+    button.setAttribute('aria-pressed', String(active))
+  }
+}
+renderStation(loadSettings().station)
+for (const button of stationButtons) {
+  button.addEventListener('click', () => {
+    try {
+      saveSettings({ station: button.dataset.station })
+      renderStation(loadSettings().station)
+    } catch (error) {
+      status.textContent = 'Errore salvataggio stazione: ' + error.message
+    }
+  })
+}
 initPWA()

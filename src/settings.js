@@ -1,5 +1,7 @@
+import { DEFAULT_STATION, normalizeStation } from './penalty.js'
 
 export const defaults = Object.freeze({
+  station: DEFAULT_STATION,
   scanMode: 'barcode',
   ocrMode: 'numbers',
   deviceId: '',
@@ -18,6 +20,7 @@ export function loadSettings() {
 
     return {
       ...defaults,
+      station: normalizeStation(s.station),
       scanMode: s.scanMode === 'ocr' ? 'ocr' : 'barcode',
       ocrMode: s.ocrMode === 'text' ? 'text' : 'numbers',
 
@@ -50,5 +53,5 @@ export function loadSettings() {
 }
 
 export function saveSettings(s) {
-  localStorage.setItem(key, JSON.stringify(s))
+  localStorage.setItem(key, JSON.stringify({ ...loadSettings(), ...s, station: normalizeStation(s.station ?? loadSettings().station) }))
 }
