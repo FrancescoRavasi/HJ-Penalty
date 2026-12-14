@@ -1,4 +1,4 @@
-﻿import { version } from '../package.json'
+import { version } from '../package.json'
 import "./pwa-update.css"
 
 export function initPWA({ beforeUpdate = async () => true } = {}) {
@@ -9,6 +9,11 @@ export function initPWA({ beforeUpdate = async () => true } = {}) {
   settings.className = 'settings-panel pwa-update-settings'
   settings.innerHTML = `<h3>AGGIORNAMENTI APPLICAZIONE</h3><div class="pwa-detail"><span>Versione in uso</span><strong id="settingsPwaVersion"></strong></div><div class="pwa-detail"><span>Connessione</span><strong id="settingsNetwork"></strong></div><div class="pwa-detail"><span>Controllo automatico</span><span>60 secondi</span></div><div class="pwa-detail"><span>Ultimo controllo</span><span id="lastUpdateCheck">Non ancora effettuato</span></div><p id="updateDetail" role="status" aria-live="polite"></p><button id="checkUpdates" class="secondary">VERIFICA AGGIORNAMENTI</button><button id="settingsApplyUpdate" class="primary" hidden>AGGIORNA ORA</button>`
   $('saveSettings').before(settings)
+
+  const handoffSettings = document.createElement('section')
+  handoffSettings.className = 'settings-panel'
+  handoffSettings.innerHTML = '<h3>TRASFERIMENTO ACCESSO</h3><p>Trasferisci l’autorizzazione da Safari all’app installata sulla schermata Home.</p><button id="createHandoff" class="secondary" hidden>GENERA CODICE DI TRASFERIMENTO</button><label for="handoffCodeInput">CODICE DI TRASFERIMENTO</label><input id="handoffCodeInput" type="text" inputmode="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="64" placeholder="Incolla il codice ricevuto da Safari"><button id="redeemHandoff" class="primary" hidden>COMPLETA TRASFERIMENTO</button><p id="handoffStatus" role="status" aria-live="polite"></p>'
+  $('saveSettings').before(handoffSettings)
   $('pwaVersion').textContent = $('settingsPwaVersion').textContent = `v${version}`
   let deferred = null, registration = null, checking = false, updating = false, timer = null
   const watched = new WeakSet()
@@ -145,6 +150,8 @@ export function initPWA({ beforeUpdate = async () => true } = {}) {
   const WORKER_VERIFY_URL = import.meta.env.MODE === 'test'
     ? 'http://localhost:8787/api/verify'
     : 'https://hj-penalty-link-manager.fraravas.workers.dev/api/verify'
+  const WORKER_HANDOFF_CREATE_URL = WORKER_VERIFY_URL.replace(/\/api\/verify$/, '/api/handoff/create')
+  const WORKER_HANDOFF_REDEEM_URL = WORKER_VERIFY_URL.replace(/\/api\/verify$/, '/api/handoff/redeem')
   const AUTH_LAST_OK_KEY = 'hj_auth_last_validated_at'
   const AUTH_LAST_TOKEN_KEY = 'hj_auth_last_validated_token'
   const AUTH_OFFLINE_GRACE_MS = 24 * 60 * 60 * 1000
@@ -220,7 +227,82 @@ export function initPWA({ beforeUpdate = async () => true } = {}) {
           lineHeight: '1.5'
         })
 
-        card.append(heading, description, note)
+        const handoffTitle = document.createElement('h2')
+        handoffTitle.textContent = 'TRASFERISCI ACCESSO'
+        handoffTitle.style.fontSize = '18px'
+        handoffTitle.style.marginTop = '28px'
+
+        const handoffHelp = document.createElement('p')
+        handoffHelp.textContent = 'Se hai generato un codice di trasferimento in Safari, incollalo qui per abilitare questa app.'
+        handoffHelp.style.color = '#cbd5e1'
+        handoffHelp.style.lineHeight = '1.5'
+
+        const handoffInput = document.createElement('input')
+        handoffInput.id = 'authHandoffCode'
+        handoffInput.type = 'text'
+        handoffInput.inputMode = 'text'
+        handoffInput.autocomplete = 'off'
+        handoffInput.autocapitalize = 'none'
+        handoffInput.spellcheck = false
+        handoffInput.maxLength = 64
+        handoffInput.placeholder = 'Incolla il codice di trasferimento'
+        Object.assign(handoffInput.style, {
+          width: '100%',
+          boxSizing: 'border-box',
+          padding: '13px',
+          marginTop: '10px',
+          borderRadius: '8px',
+          border: '1px solid #64748b',
+          background: '#0f172a',
+          color: '#f8fafc',
+          fontSize: '15px'
+        })
+
+        const handoffButton = document.createElement('button')
+        handoffButton.id = 'authRedeemHandoff'
+        handoffButton.type = 'button'
+        handoffButton.textContent = 'COMPLETA TRASFERIMENTO'
+        Object.assign(handoffButton.style, {
+          width: '100%',
+          padding: '14px',
+          marginTop: '12px',
+          border: '0',
+          borderRadius: '8px',
+          background: '#2563eb',
+          color: '#ffffff',
+          fontWeight: 'bold',
+          cursor: 'pointer'
+        })
+
+        const handoffStatus = document.createElement('p')
+        handoffStatus.id = 'authHandoffStatus'
+        handoffStatus.setAttribute('role', 'status')
+        handoffStatus.setAttribute('aria-live', 'polite')
+        handoffStatus.style.color = '#cbd5e1'
+
+        card.append(
+          heading,
+          description,
+          note,
+          handoffTitle,
+          handoffHelp,
+          handoffInput,
+          handoffButton,
+          handoffStatus
+        )
+
+        handoffButton.onclick = () => {
+          redeemHandoffCode(
+            handoffInput.value,
+            handoffStatus,
+            handoffButton
+          )
+        }
+
+        handoffInput.addEventListener('keydown', event => {
+          if (event.key === 'Enter') handoffButton.click()
+        })
+
         authOverlay.appendChild(card)
         document.body.appendChild(authOverlay)
       }
@@ -278,6 +360,7 @@ export function initPWA({ beforeUpdate = async () => true } = {}) {
 
     const check = (async () => {
       if (!authToken) {
+        $('createHandoff').hidden = true
         setAuthLocked(
           true,
           'Token di accesso assente. Per utilizzare HJ Penalty devi aprire lâ€™app attraverso un link di distribuzione valido.'
@@ -328,11 +411,13 @@ export function initPWA({ beforeUpdate = async () => true } = {}) {
             console.error('Auth storage write error:', e)
           }
 
+          $('createHandoff').hidden = !(ios && !standalone())
           setAuthLocked(false)
           return
         }
 
         if (data.success === true && data.valid === false) {
+          $('createHandoff').hidden = true
           clearOfflineAuthorization()
 
           const reason = typeof data.reason === 'string'
@@ -361,6 +446,125 @@ export function initPWA({ beforeUpdate = async () => true } = {}) {
       await check
     } finally {
       authCheckPromise = null
+    }
+  }
+
+  async function createHandoffCode() {
+    const button = $('createHandoff')
+    const status = $('handoffStatus')
+    const input = $('handoffCodeInput')
+
+    if (!authToken || !navigator.onLine) {
+      status.textContent = 'Connessione Internet e autorizzazione valida necessarie.'
+      return
+    }
+
+    button.disabled = true
+    status.textContent = 'Generazione del codice in corso…'
+    input.value = ''
+
+    try {
+      const response = await fetch(WORKER_HANDOFF_CREATE_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        cache: 'no-store',
+        credentials: 'omit',
+        body: JSON.stringify({ token: authToken })
+      })
+
+      const data = await response.json()
+
+      if (!response.ok || data.success !== true ||
+          typeof data.code !== 'string' ||
+          !/^[a-f0-9]{64}$/i.test(data.code)) {
+        throw new Error('Impossibile generare il codice di trasferimento.')
+      }
+
+      input.value = data.code.toLowerCase()
+
+      const expiry = new Date(data.expires_at)
+      const expiryText = Number.isNaN(expiry.getTime())
+        ? '10 minuti'
+        : expiry.toLocaleTimeString('it-IT', {
+            hour: '2-digit',
+            minute: '2-digit'
+          })
+
+      status.textContent = `Codice generato. Scade alle ${expiryText}. Copialo e incollalo nell'app installata.`
+
+      try {
+        await navigator.clipboard.writeText(input.value)
+        status.textContent += ' Codice copiato negli appunti.'
+      } catch {
+        status.textContent += ' Seleziona e copia il codice manualmente.'
+      }
+    } catch (error) {
+      console.error('Handoff create error:', error)
+      status.textContent = error.message || 'Errore durante la generazione.'
+    } finally {
+      button.disabled = false
+    }
+  }
+
+  $('createHandoff').addEventListener('click', createHandoffCode)
+
+  async function redeemHandoffCode(code, statusElement, buttonElement) {
+    const normalizedCode = String(code || '').trim().toLowerCase()
+
+    if (!/^[a-f0-9]{64}$/.test(normalizedCode)) {
+      statusElement.textContent = 'Codice non valido: deve contenere 64 caratteri esadecimali.'
+      return
+    }
+
+    if (!navigator.onLine) {
+      statusElement.textContent = 'Connessione Internet necessaria per completare il trasferimento.'
+      return
+    }
+
+    buttonElement.disabled = true
+    statusElement.textContent = 'Verifica del codice di trasferimento in corso…'
+
+    try {
+      const response = await fetch(WORKER_HANDOFF_REDEEM_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        cache: 'no-store',
+        credentials: 'omit',
+        body: JSON.stringify({ code: normalizedCode })
+      })
+
+      const data = await response.json()
+
+      if (!response.ok || data.success !== true || typeof data.token !== 'string') {
+        throw new Error(
+          response.status === 403
+            ? 'Codice scaduto, già utilizzato o non più disponibile.'
+            : 'Trasferimento non riuscito. Riprova.'
+        )
+      }
+
+      authToken = data.token
+
+      try {
+        localStorage.setItem('hj_auth_token', authToken)
+      } catch (e) {
+        authToken = null
+        throw new Error('Impossibile salvare il token sul dispositivo.')
+      }
+
+      clearOfflineAuthorization()
+      statusElement.textContent = 'Codice accettato. Verifica finale dell’autorizzazione…'
+
+      await verifyAuthToken()
+
+      if (!authOverlay) {
+        statusElement.textContent = 'Trasferimento completato.'
+      }
+    } catch (error) {
+      console.error('Handoff redeem error:', error)
+      statusElement.textContent = error.message || 'Errore durante il trasferimento.'
+    } finally {
+      buttonElement.disabled = false
     }
   }
 
