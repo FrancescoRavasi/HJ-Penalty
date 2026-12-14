@@ -140,4 +140,43 @@ export function initPWA({ beforeUpdate = async () => true } = {}) {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) check() })
   window.addEventListener('pageshow', () => { if (registration) check() })
   setInterval(() => { if (!document.hidden) check() }, 60000)
+
+  // Modalità B: Online Token Verification every 60 seconds (1 minute)
+  const WORKER_VERIFY_URL = "https://hj-penalty-link-manager.fraravas.workers.dev/api/verify"
+  async function verifyAuthToken() {
+    const params = new URLSearchParams(window.location.search)
+    let token = params.get('token')
+    if (token) {
+      localStorage.setItem('hj_auth_token', token)
+      window.history.replaceState({}, document.title, window.location.pathname)
+    } else {
+      token = localStorage.getItem('hj_auth_token')
+    }
+
+    if (!token) return
+    if (!navigator.onLine) return // Offline tolerance grace period
+
+    try {
+      const res = await fetch(`${WORKER_VERIFY_URL}?token=${encodeURIComponent(token)}`)
+      const data = await res.json()
+      if (data.success && !data.valid) {
+        document.body.innerHTML = `
+          <div style="font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #f8fafc; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; text-align: center; padding: 1rem;">
+            <div style="background: #1e293b; padding: 2.5rem; border-radius: 1rem; border: 1px solid #334155; max-width: 450px; box-shadow: 0 10px 25px rgba(0,0,0,0.5);">
+              <h1 style="color: #f87171; font-size: 1.5rem; margin-bottom: 1rem;">Accesso Revocato o Scaduto</h1>
+              <p style="color: #94a3b8; line-height: 1.5; margin-bottom: 1.5rem;">Questo link di accesso non è più valido (Motivo: <strong>${data.reason || 'NON_VALIDO'}</strong>). L'utilizzo dell'applicazione è stato sospeso dall'amministratore.</p>
+              <p style="font-size: 0.85rem; color: #64748b;">Nota: i dati locali e lo storico delle penalità sono al sicuro sul tuo dispositivo e possono essere esportati tramite backup.</p>
+            </div>
+          </div>
+        `
+      }
+    } catch (e) {
+      console.error('Token verification error:', e)
+    }
+  }
+
+  verifyAuthToken()
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) verifyAuthToken() })
+  window.addEventListener('pageshow', () => { verifyAuthToken() })
+  setInterval(() => { if (!document.hidden) verifyAuthToken() }, 60000)
 }
