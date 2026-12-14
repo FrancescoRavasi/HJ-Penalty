@@ -11,3 +11,9 @@ camera-test.html
 .DS_Store
 Thumbs.db
 .vscode/
+
+# Build locale di test
+dist-test/
+
+# Backup locali prima delle modifiche
+*.backup-before-*

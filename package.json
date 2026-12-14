@@ -7,7 +7,10 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "prebuild": "node scripts/prepare-ocr.mjs"
+    "prebuild": "node scripts/prepare-ocr.mjs",
+    "prebuild:test": "node scripts/prepare-ocr.mjs",
+    "build:test": "vite build --mode test --outDir dist-test",
+    "preview:test": "vite preview --outDir dist-test --host 127.0.0.1 --port 4173 --strictPort"
   },
   "devDependencies": {
     "vite": "^8.4.0",

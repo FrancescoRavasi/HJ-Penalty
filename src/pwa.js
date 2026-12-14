@@ -1,4 +1,4 @@
-import { version } from '../package.json'
+﻿import { version } from '../package.json'
 import "./pwa-update.css"
 
 export function initPWA({ beforeUpdate = async () => true } = {}) {
@@ -15,7 +15,7 @@ export function initPWA({ beforeUpdate = async () => true } = {}) {
   const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true
   const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
   function network() {
-    $('networkState').textContent = navigator.onLine ? '● ONLINE' : '● OFFLINE'
+    $('networkState').textContent = navigator.onLine ? 'â— ONLINE' : 'â— OFFLINE'
     $('networkState').classList.toggle('offline', !navigator.onLine)
     $('settingsNetwork').textContent = navigator.onLine ? 'ONLINE' : 'OFFLINE'
   }
@@ -45,7 +45,7 @@ export function initPWA({ beforeUpdate = async () => true } = {}) {
     if (!worker || watched.has(worker)) return
     watched.add(worker)
     const changed = () => {
-      if (worker.state === 'installing') report('Download e preparazione dei file in corso…')
+      if (worker.state === 'installing') report('Download e preparazione dei file in corsoâ€¦')
       if (worker.state === 'installed') {
         if (!syncWaiting()) report('File locali scaricati; attivazione in corso.')
       }
@@ -68,11 +68,11 @@ export function initPWA({ beforeUpdate = async () => true } = {}) {
     $('checkUpdates').disabled = true
     $('lastUpdateCheck').textContent = new Date().toLocaleString('it-IT')
     try {
-      if (!syncWaiting()) report('Verifica aggiornamenti in corso…')
+      if (!syncWaiting()) report('Verifica aggiornamenti in corsoâ€¦')
       await registration.update()
       watch(registration.installing)
       if (!syncWaiting()) {
-        if (registration.installing) report('Download e preparazione dei file in corso…')
+        if (registration.installing) report('Download e preparazione dei file in corsoâ€¦')
         else report('Nessun nuovo aggiornamento rilevato.')
       }
     } catch (e) {
@@ -91,16 +91,16 @@ export function initPWA({ beforeUpdate = async () => true } = {}) {
     } catch (error) { report('Aggiornamento rinviato: ' + error.message, true); return }
     finally { preparing = false }
     const worker = registration.waiting
-    if (!worker) { report('Aggiornamento non più in attesa. Ripeti la verifica.'); return }
+    if (!worker) { report('Aggiornamento non piÃ¹ in attesa. Ripeti la verifica.'); return }
     updating = true
     syncWaiting()
-    report('Attivazione aggiornamento in corso…')
+    report('Attivazione aggiornamento in corsoâ€¦')
     try {
       worker.postMessage({ type: 'SKIP_WAITING' })
       timer = setTimeout(() => {
         updating = false
         syncWaiting()
-        report('Attivazione non confermata. Chiudi e riapri l’app dopo aver salvato il lavoro.', true)
+        report('Attivazione non confermata. Chiudi e riapri lâ€™app dopo aver salvato il lavoro.', true)
       }, 30000)
     } catch (e) {
       updating = false; syncWaiting(); report('Aggiornamento non riuscito: ' + e.message, true)
@@ -124,7 +124,7 @@ export function initPWA({ beforeUpdate = async () => true } = {}) {
   if (import.meta.env.DEV) { report('Aggiornamenti PWA disponibili nella build di produzione.'); return }
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (updating) { clearTimeout(timer); location.reload() }
-    else { syncWaiting(); report('Service Worker attivo o cambiato. Se necessario, riapri l’app dopo aver salvato.') }
+    else { syncWaiting(); report('Service Worker attivo o cambiato. Se necessario, riapri lâ€™app dopo aver salvato.') }
   })
   async function register() {
     try {
@@ -141,42 +141,284 @@ export function initPWA({ beforeUpdate = async () => true } = {}) {
   window.addEventListener('pageshow', () => { if (registration) check() })
   setInterval(() => { if (!document.hidden) check() }, 60000)
 
-  // Modalità B: Online Token Verification every 60 seconds (1 minute)
-  const WORKER_VERIFY_URL = "https://hj-penalty-link-manager.fraravas.workers.dev/api/verify"
-  async function verifyAuthToken() {
-    const params = new URLSearchParams(window.location.search)
-    let token = params.get('token')
-    if (token) {
-      localStorage.setItem('hj_auth_token', token)
-      window.history.replaceState({}, document.title, window.location.pathname)
-    } else {
-      token = localStorage.getItem('hj_auth_token')
-    }
+  // ModalitÃ  B: Online Token Verification every 300 seconds (5 minutes)
+  const WORKER_VERIFY_URL = import.meta.env.MODE === 'test'
+    ? 'http://localhost:8787/api/verify'
+    : 'https://hj-penalty-link-manager.fraravas.workers.dev/api/verify'
+  const AUTH_LAST_OK_KEY = 'hj_auth_last_validated_at'
+  const AUTH_LAST_TOKEN_KEY = 'hj_auth_last_validated_token'
+  const AUTH_OFFLINE_GRACE_MS = 24 * 60 * 60 * 1000
+  const AUTH_CHECK_INTERVAL_MS = 5 * 60 * 1000
+  const AUTH_TIMEOUT_MS = 12000
 
-    if (!token) return
-    if (!navigator.onLine) return // Offline tolerance grace period
+  let authToken = null
+  let authOverlay = null
+  let authCheckPromise = null
+  let lastVerifiedAt = 0
 
-    try {
-      const res = await fetch(`${WORKER_VERIFY_URL}?token=${encodeURIComponent(token)}`)
-      const data = await res.json()
-      if (data.success && !data.valid) {
-        document.body.innerHTML = `
-          <div style="font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #f8fafc; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; text-align: center; padding: 1rem;">
-            <div style="background: #1e293b; padding: 2.5rem; border-radius: 1rem; border: 1px solid #334155; max-width: 450px; box-shadow: 0 10px 25px rgba(0,0,0,0.5);">
-              <h1 style="color: #f87171; font-size: 1.5rem; margin-bottom: 1rem;">Accesso Revocato o Scaduto</h1>
-              <p style="color: #94a3b8; line-height: 1.5; margin-bottom: 1.5rem;">Questo link di accesso non è più valido (Motivo: <strong>${data.reason || 'NON_VALIDO'}</strong>). L'utilizzo dell'applicazione è stato sospeso dall'amministratore.</p>
-              <p style="font-size: 0.85rem; color: #64748b;">Nota: i dati locali e lo storico delle penalità sono al sicuro sul tuo dispositivo e possono essere esportati tramite backup.</p>
-            </div>
-          </div>
-        `
+  try {
+    lastVerifiedAt = Number(localStorage.getItem(AUTH_LAST_OK_KEY)) || 0
+  } catch (e) {
+    console.error('Auth storage read error:', e)
+  }
+
+  function setAuthLocked(locked, message = '') {
+    const mainScreen = $('mainScreen')
+
+    if (locked) {
+      if (mainScreen) mainScreen.inert = true
+
+      if (!authOverlay) {
+        authOverlay = document.createElement('div')
+        authOverlay.id = 'authBlockScreen'
+
+        Object.assign(authOverlay.style, {
+          position: 'fixed',
+          inset: '0',
+          zIndex: '99999',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: '24px',
+          boxSizing: 'border-box',
+          background: '#0f172a',
+          color: '#f8fafc',
+          fontFamily: 'system-ui, -apple-system, sans-serif',
+          textAlign: 'center'
+        })
+
+        const card = document.createElement('div')
+        Object.assign(card.style, {
+          background: '#1e293b',
+          padding: '32px',
+          borderRadius: '16px',
+          border: '1px solid #334155',
+          maxWidth: '450px',
+          width: '100%',
+          boxSizing: 'border-box'
+        })
+
+        const heading = document.createElement('h1')
+        heading.textContent = 'Accesso non disponibile'
+        Object.assign(heading.style, {
+          color: '#f87171',
+          fontSize: '24px'
+        })
+
+        const description = document.createElement('p')
+        description.id = 'authBlockMessage'
+        Object.assign(description.style, {
+          color: '#cbd5e1',
+          lineHeight: '1.6'
+        })
+
+        const note = document.createElement('p')
+        note.textContent = 'Se disponi di un link di distribuzione, aprilo nuovamente. I dati locali e lo storico delle penalitÃ  rimangono sul dispositivo.'
+        Object.assign(note.style, {
+          color: '#94a3b8',
+          fontSize: '14px',
+          lineHeight: '1.5'
+        })
+
+        card.append(heading, description, note)
+        authOverlay.appendChild(card)
+        document.body.appendChild(authOverlay)
       }
-    } catch (e) {
-      console.error('Token verification error:', e)
+
+      $('authBlockMessage').textContent = message
+    } else {
+      if (authOverlay) {
+        authOverlay.remove()
+        authOverlay = null
+      }
+
+      if (mainScreen) mainScreen.inert = false
     }
   }
 
+  function applyOfflineGrace() {
+    const now = Date.now()
+    let lastVerifiedToken = null
+
+    try {
+      lastVerifiedToken = localStorage.getItem(AUTH_LAST_TOKEN_KEY)
+    } catch (e) {
+      console.error('Auth token validation read error:', e)
+    }
+
+    const graceValid =
+      lastVerifiedToken === authToken &&
+      lastVerifiedAt > 0 &&
+      now >= lastVerifiedAt &&
+      now - lastVerifiedAt <= AUTH_OFFLINE_GRACE_MS
+
+    if (graceValid) {
+      setAuthLocked(false)
+    } else {
+      setAuthLocked(
+        true,
+        'Non Ã¨ possibile verificare lâ€™autorizzazione. Ãˆ necessaria una connessione Internet e una verifica valida per utilizzare lâ€™app.'
+      )
+    }
+  }
+
+  function clearOfflineAuthorization() {
+    lastVerifiedAt = 0
+
+    try {
+      localStorage.removeItem(AUTH_LAST_OK_KEY)
+      localStorage.removeItem(AUTH_LAST_TOKEN_KEY)
+    } catch (e) {
+      console.error('Auth storage cleanup error:', e)
+    }
+  }
+
+  async function verifyAuthToken() {
+    if (authCheckPromise) return authCheckPromise
+
+    const check = (async () => {
+      if (!authToken) {
+        setAuthLocked(
+          true,
+          'Token di accesso assente. Per utilizzare HJ Penalty devi aprire lâ€™app attraverso un link di distribuzione valido.'
+        )
+        return
+      }
+
+      if (!navigator.onLine) {
+        applyOfflineGrace()
+        return
+      }
+
+      const controller = new AbortController()
+      const timeoutId = setTimeout(
+        () => controller.abort(),
+        AUTH_TIMEOUT_MS
+      )
+
+      try {
+        const url = `${WORKER_VERIFY_URL}?token=${encodeURIComponent(authToken)}`
+
+        const response = await fetch(url, {
+          method: 'GET',
+          cache: 'no-store',
+          credentials: 'omit',
+          signal: controller.signal
+        })
+
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`)
+        }
+
+        const data = await response.json()
+
+        if (data.success === true && data.valid === true) {
+          lastVerifiedAt = Date.now()
+
+          try {
+            localStorage.setItem(
+              AUTH_LAST_OK_KEY,
+              String(lastVerifiedAt)
+            )
+            localStorage.setItem(
+              AUTH_LAST_TOKEN_KEY,
+              authToken
+            )
+          } catch (e) {
+            console.error('Auth storage write error:', e)
+          }
+
+          setAuthLocked(false)
+          return
+        }
+
+        if (data.success === true && data.valid === false) {
+          clearOfflineAuthorization()
+
+          const reason = typeof data.reason === 'string'
+            ? data.reason
+            : 'NON_VALIDO'
+
+          setAuthLocked(
+            true,
+            `Questo link di accesso non Ã¨ valido (${reason}). L'utilizzo dell'applicazione Ã¨ stato sospeso dall'amministratore.`
+          )
+          return
+        }
+
+        throw new Error('Risposta di verifica non valida')
+      } catch (e) {
+        console.error('Token verification error:', e)
+        applyOfflineGrace()
+      } finally {
+        clearTimeout(timeoutId)
+      }
+    })()
+
+    authCheckPromise = check
+
+    try {
+      await check
+    } finally {
+      authCheckPromise = null
+    }
+  }
+
+  // Recupera il token dal link oppure dalla memoria locale.
+  try {
+    const params = new URLSearchParams(window.location.search)
+    const suppliedToken = params.get('token')
+
+    if (suppliedToken) {
+      authToken = suppliedToken
+
+      try {
+        localStorage.setItem('hj_auth_token', authToken)
+      } catch (e) {
+        console.error('Auth token storage error:', e)
+      }
+
+      window.history.replaceState(
+        {},
+        document.title,
+        window.location.pathname + window.location.hash
+      )
+    } else {
+      authToken = localStorage.getItem('hj_auth_token')
+    }
+  } catch (e) {
+    console.error('Auth token retrieval error:', e)
+    authToken = null
+  }
+
+  // L'app parte sempre bloccata fino alla verifica dell'autorizzazione.
+  setAuthLocked(
+    true,
+    authToken
+      ? 'Verifica dellâ€™autorizzazione in corsoâ€¦'
+      : 'Token di accesso assente. Per utilizzare HJ Penalty devi aprire lâ€™app attraverso un link di distribuzione valido.'
+  )
+
+
+  // Verifica immediata all'avvio.
   verifyAuthToken()
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) verifyAuthToken() })
-  window.addEventListener('pageshow', () => { verifyAuthToken() })
-  setInterval(() => { if (!document.hidden) verifyAuthToken() }, 60000)
+
+  // Verifica quando Safari torna in primo piano.
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) verifyAuthToken()
+  })
+
+  window.addEventListener('pageshow', () => {
+    verifyAuthToken()
+  })
+
+  // Verifica immediata al ripristino della connessione.
+  window.addEventListener('online', () => {
+    verifyAuthToken()
+  })
+
+  // Verifica periodica ogni 5 minuti.
+  setInterval(() => {
+    if (!document.hidden) verifyAuthToken()
+  }, AUTH_CHECK_INTERVAL_MS)
 }
